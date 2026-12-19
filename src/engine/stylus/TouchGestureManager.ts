@@ -1,3 +1,5 @@
+import { clampEditorZoom } from '../../utils/pageGeometry';
+
 export interface GestureState {
   scale: number;
   translateX: number;
@@ -41,7 +43,7 @@ export class TouchGestureManager {
     const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
 
     const ratio = dist / this.lastDist;
-    const nextScale = Math.max(0.75, Math.min(2.5, current.scale * ratio));
+    const nextScale = clampEditorZoom(current.scale * ratio);
     const dx = center.x - this.lastCenter.x;
     const dy = center.y - this.lastCenter.y;
 

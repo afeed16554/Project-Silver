@@ -1,6 +1,21 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Activity, CheckCircle2, Eraser, PenTool, RotateCcw, Sliders, X } from 'lucide-react';
+import {
+  Activity,
+  CheckCircle2,
+  Eraser,
+  MousePointerClick,
+  PenTool,
+  RotateCcw,
+  Sliders,
+  X,
+} from 'lucide-react';
 import { StylusInputManager } from '../engine/stylus/StylusInputManager';
+import {
+  detectStylusButton,
+  getButtonShortcutLabel,
+  STYLUS_BUTTON_OPTIONS,
+  type DetectedStylusButton,
+} from '../engine/stylus/stylusButtons';
 import { STYLUS_PROFILE_PRESETS } from '../engine/stylus/StylusSettingsManager';
 import type {
   ButtonShortcut,
@@ -11,6 +26,7 @@ import type {
   PreferredStylusProfile,
   PressureCurve,
   Stroke,
+  StylusButtonId,
   StylusSettings,
 } from '../types';
 
@@ -33,6 +49,14 @@ export function StylusSettingsModal({
   const [lastPoint, setLastPoint] = useState<NormalizedInputPoint | null>(null);
   const [lastDecision, setLastDecision] = useState<string>('Awaiting input');
   const [profiles, setProfiles] = useState<DeviceCapabilityProfile[]>([]);
+  const [diagHz, setDiagHz] = useState<number>(0);
+  const [diagMaxGapMs, setDiagMaxGapMs] = useState<number>(0);
+  const [detectedBtn, setDetectedBtn] = useState<
+    (DetectedStylusButton & { pointerType: string; at: number }) | null
+  >(null);
+  const [isButtonPressedNow, setIsButtonPressedNow] = useState(false);
+  const diagTimesRef = useRef<number[]>([]);
+  const diagMaxGapRef = useRef<number>(0);
   const managerRef = useRef(new StylusInputManager());
   const testCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const activeStrokeRef = useRef<Stroke | null>(null);
@@ -41,6 +65,28 @@ export function StylusSettingsModal({
   useEffect(() => {
     setTab(initialTab);
   }, [initialTab, open]);
+
+  const handleDetectorPointer = (
+    e: React.PointerEvent<HTMLDivElement>,
+    phase: 'down' | 'move' | 'up',
+  ) => {
+    if (phase === 'down') {
+      e.preventDefault();
+    }
+    const info = detectStylusButton(e.buttons, e.button);
+    if (phase === 'up') {
+      setIsButtonPressedNow(false);
+      return;
+    }
+    if (info.buttonId || phase === 'down') {
+      setDetectedBtn({
+        ...info,
+        pointerType: e.pointerType || 'unknown',
+        at: Date.now(),
+      });
+      setIsButtonPressedNow(info.buttonId !== null);
+    }
+  };
 
   const redrawTestCanvas = useCallback(() => {
     const c = testCanvasRef.current;
@@ -92,6 +138,9 @@ export function StylusSettingsModal({
     setProfiles(managerRef.current.capabilities.getProfiles());
 
     if (phase === 'down') {
+      diagTimesRef.current = [performance.now()];
+      diagMaxGapRef.current = 0;
+      setDiagMaxGapMs(0);
       setLastDecision(bundle.decision.reason);
       if (!bundle.decision.allowDraw) return;
       c.setPointerCapture(e.pointerId);
@@ -105,6 +154,21 @@ export function StylusSettingsModal({
       activeStrokeRef.current = st;
       strokesRef.current.push(st);
     } else if (phase === 'move' && activeStrokeRef.current) {
+      const now = performance.now();
+      const prevTs = diagTimesRef.current[diagTimesRef.current.length - 1];
+      if (prevTs !== undefined) {
+        const gap = now - prevTs;
+        if (gap > diagMaxGapRef.current) {
+          diagMaxGapRef.current = gap;
+          setDiagMaxGapMs(Math.round(gap));
+        }
+      }
+      diagTimesRef.current.push(now);
+      if (diagTimesRef.current.length > 30) diagTimesRef.current.shift();
+      if (diagTimesRef.current.length >= 3) {
+        const span = diagTimesRef.current[diagTimesRef.current.length - 1] - diagTimesRef.current[0];
+        if (span > 0) setDiagHz(Math.round(((diagTimesRef.current.length - 1) * 1000) / span));
+      }
       bundle.points.forEach((p) => {
         activeStrokeRef.current?.points.push({ x: p.x, y: p.y, p: p.pressure });
       });
@@ -128,6 +192,36 @@ export function StylusSettingsModal({
     }
     return pts.join(' ');
   })();
+
+  const buttonRows: {
+    id: StylusButtonId;
+    title: string;
+    subtitle: string;
+    value: ButtonShortcut;
+    onChange: (val: ButtonShortcut) => void;
+  }[] = [
+    {
+      id: 'primary',
+      title: 'Primary button',
+      subtitle: 'Lower barrel button · bit 2',
+      value: settings.buttonShortcut ?? 'eraser',
+      onChange: (val) => onUpdateSettings({ buttonShortcut: val }),
+    },
+    {
+      id: 'secondary',
+      title: 'Secondary button',
+      subtitle: 'Upper / aux barrel button · bit 4',
+      value: settings.secondaryButtonShortcut ?? 'lasso',
+      onChange: (val) => onUpdateSettings({ secondaryButtonShortcut: val }),
+    },
+    {
+      id: 'eraser',
+      title: 'Tail eraser / 3rd button',
+      subtitle: 'Stylus eraser end · bit 32',
+      value: settings.eraserButtonShortcut ?? 'eraser',
+      onChange: (val) => onUpdateSettings({ eraserButtonShortcut: val }),
+    },
+  ];
 
   return (
     <div
@@ -187,6 +281,146 @@ export function StylusSettingsModal({
 
         {tab === 'settings' ? (
           <div className="flex flex-col gap-gutter-md">
+            {/* Stylus Button Configuration (Interactive Live Detector + Function Mapping) */}
+            <div className="rounded-lg bg-dark-surface-container-low/80 border border-dark-outline-variant/50 p-gutter-md flex flex-col gap-gutter-md">
+              <div className="flex items-center justify-between gap-gutter-sm">
+                <div>
+                  <h3 className="font-title text-title-md text-dark-primary">
+                    Stylus button configuration
+                  </h3>
+                  <p className="font-body text-label-md text-dark-on-surface-variant">
+                    Press any stylus button on the pad below to detect it, then pick its tool.
+                  </p>
+                </div>
+                {detectedBtn?.buttonId && (
+                  <span className="px-2.5 py-1 rounded-full bg-ink-blue/20 border border-ink-blue/40 font-mono text-label-md text-ink-blue shrink-0">
+                    {detectedBtn.buttonId.toUpperCase()}
+                  </span>
+                )}
+              </div>
+
+              {/* Interactive Press-to-Detect Pad */}
+              <div
+                role="region"
+                aria-label="Stylus button detector pad"
+                data-detected-button={detectedBtn?.buttonId ?? 'none'}
+                onContextMenu={(e) => e.preventDefault()}
+                onPointerDown={(e) => handleDetectorPointer(e, 'down')}
+                onPointerMove={(e) => handleDetectorPointer(e, 'move')}
+                onPointerUp={(e) => handleDetectorPointer(e, 'up')}
+                onPointerCancel={() => setIsButtonPressedNow(false)}
+                className={`rounded-lg border-2 border-dashed p-gutter-md flex items-center justify-between gap-gutter-md select-none touch-none cursor-crosshair transition-colors ${
+                  isButtonPressedNow
+                    ? 'border-ink-blue bg-ink-blue/15'
+                    : detectedBtn?.buttonId
+                      ? 'border-ink-blue/50 bg-dark-surface-container/70'
+                      : 'border-dark-outline-variant/70 bg-dark-surface-container-lowest/70 hover:border-dark-primary/35'
+                }`}
+              >
+                <div className="flex items-center gap-gutter-sm min-w-0">
+                  <div
+                    className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${
+                      detectedBtn?.buttonId
+                        ? 'bg-ink-blue text-dark-on-primary'
+                        : 'bg-dark-surface-container-highest text-dark-on-surface-variant'
+                    }`}
+                  >
+                    <MousePointerClick className="w-4 h-4" aria-hidden="true" />
+                  </div>
+                  <div className="flex flex-col min-w-0">
+                    <span className="font-title text-label-lg text-dark-primary truncate">
+                      {detectedBtn
+                        ? detectedBtn.label
+                        : 'Press or hover + hold stylus button here'}
+                    </span>
+                    <span className="font-mono text-[11px] text-dark-on-surface-variant truncate">
+                      {detectedBtn
+                        ? `${detectedBtn.pointerType} · ${detectedBtn.detail}`
+                        : 'Supports Primary, Secondary, and Tail Eraser buttons'}
+                    </span>
+                  </div>
+                </div>
+                {detectedBtn?.buttonId && (
+                  <span className="px-2 py-0.5 rounded-full bg-dark-surface-container-highest font-label text-label-sm text-dark-primary shrink-0">
+                    {getButtonShortcutLabel(
+                      detectedBtn.buttonId === 'primary'
+                        ? settings.buttonShortcut
+                        : detectedBtn.buttonId === 'secondary'
+                          ? settings.secondaryButtonShortcut
+                          : settings.eraserButtonShortcut,
+                    )}
+                  </span>
+                )}
+              </div>
+
+              {/* Side-by-side Button -> Tool Function Rows */}
+              <div className="flex flex-col gap-gutter-sm">
+                {buttonRows.map((row) => {
+                  const isHighlighted = detectedBtn?.buttonId === row.id;
+                  return (
+                    <div
+                      key={row.id}
+                      className={`rounded-md border px-gutter-md py-gutter-sm flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm transition-colors ${
+                        isHighlighted
+                          ? 'bg-ink-blue/12 border-ink-blue'
+                          : 'bg-dark-surface-container/65 border-dark-outline-variant/40'
+                      }`}
+                    >
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-label text-label-lg text-dark-primary flex items-center gap-1.5">
+                          {row.title}
+                          {isHighlighted && (
+                            <span className="text-[10px] font-mono uppercase px-1.5 py-0.5 rounded bg-ink-blue text-dark-on-primary">
+                              Active
+                            </span>
+                          )}
+                        </span>
+                        <span className="font-mono text-[11px] text-dark-on-surface-variant">
+                          {row.subtitle}
+                        </span>
+                      </div>
+                      <select
+                        aria-label={`${row.title} function`}
+                        value={row.value}
+                        onChange={(e) => row.onChange(e.target.value as ButtonShortcut)}
+                        className="sm:w-52 rounded-sm bg-dark-surface-container-lowest border border-dark-outline-variant px-gutter-sm py-1.5 text-body-md text-dark-primary focus:outline-none focus:border-ink-blue"
+                      >
+                        {STYLUS_BUTTON_OPTIONS.map((opt) => (
+                          <option key={opt.value} value={opt.value}>
+                            {opt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Eraser behavior */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-gutter-sm pt-gutter-xs border-t border-dark-outline-variant/40">
+                <span className="font-label text-label-md text-dark-on-surface-variant">
+                  Eraser mode
+                </span>
+                <div className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded-full bg-dark-surface-container border border-dark-outline-variant/40 sm:w-52">
+                  {(['stroke', 'area'] as EraserBehavior[]).map((b) => (
+                    <button
+                      key={b}
+                      type="button"
+                      onClick={() => onUpdateSettings({ eraserBehavior: b })}
+                      className={`py-1 rounded-full capitalize font-label text-label-md flex items-center justify-center gap-1 ${
+                        settings.eraserBehavior === b
+                          ? 'bg-dark-surface-container-highest text-dark-primary'
+                          : 'text-dark-on-surface-variant'
+                      }`}
+                    >
+                      <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
+                      {b}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
             {/* Automatic detection & Profile */}
             <div className="rounded-lg bg-dark-surface-container-low/80 border border-dark-outline-variant/50 p-gutter-md flex flex-col gap-gutter-md">
               <div className="flex items-center justify-between">
@@ -415,49 +649,6 @@ export function StylusSettingsModal({
                 </label>
               </div>
             </div>
-
-            {/* Button Shortcut & Eraser */}
-            <div className="rounded-lg bg-dark-surface-container-low/80 border border-dark-outline-variant/50 p-gutter-md grid grid-cols-1 sm:grid-cols-2 gap-gutter-md">
-              <div className="flex flex-col gap-gutter-xs">
-                <label htmlFor="btn-shortcut" className="font-label text-label-md text-dark-on-surface-variant">
-                  Barrel button shortcut
-                </label>
-                <select
-                  id="btn-shortcut"
-                  value={settings.buttonShortcut}
-                  onChange={(e) => onUpdateSettings({ buttonShortcut: e.target.value as ButtonShortcut })}
-                  className="rounded-sm bg-dark-surface-container border border-dark-outline-variant px-gutter-md py-gutter-sm text-body-md text-dark-primary focus:outline-none focus:border-ink-blue"
-                >
-                  <option value="eraser">Hold to erase</option>
-                  <option value="lasso">Switch to lasso</option>
-                  <option value="undo">Undo last stroke</option>
-                  <option value="toggle-mode">Toggle Stylus / Typing</option>
-                  <option value="none">Disabled</option>
-                </select>
-              </div>
-              <div className="flex flex-col gap-gutter-xs">
-                <span className="font-label text-label-md text-dark-on-surface-variant">
-                  Eraser behavior
-                </span>
-                <div className="grid grid-cols-2 gap-gutter-xs p-gutter-xs rounded-full bg-dark-surface-container border border-dark-outline-variant/40">
-                  {(['stroke', 'area'] as EraserBehavior[]).map((b) => (
-                    <button
-                      key={b}
-                      type="button"
-                      onClick={() => onUpdateSettings({ eraserBehavior: b })}
-                      className={`py-gutter-xs rounded-full capitalize font-label text-label-md flex items-center justify-center gap-1 ${
-                        settings.eraserBehavior === b
-                          ? 'bg-dark-surface-container-highest text-dark-primary'
-                          : 'text-dark-on-surface-variant'
-                      }`}
-                    >
-                      <Eraser className="w-3.5 h-3.5" aria-hidden="true" />
-                      {b}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
           </div>
         ) : (
           <div className="flex flex-col gap-gutter-md">
@@ -497,6 +688,8 @@ export function StylusSettingsModal({
                 { label: 'Buttons', value: lastPoint ? `${lastPoint.buttons}${lastPoint.isEraserButton ? ' (eraser)' : lastPoint.isBarrelButton ? ' (barrel)' : ''}` : '—' },
                 { label: 'Hover state', value: lastPoint ? (lastPoint.isHover ? 'Hovering' : 'Contact') : '—' },
                 { label: 'Pointer ID', value: lastPoint ? String(lastPoint.pointerId) : '—' },
+                { label: 'Sample rate', value: diagHz > 0 ? `${diagHz} Hz` : '—' },
+                { label: 'Max gap', value: diagMaxGapMs > 0 ? `${diagMaxGapMs} ms` : '—' },
               ].map((row) => (
                 <div
                   key={row.label}

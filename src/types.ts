@@ -5,10 +5,60 @@ export type LibraryCategory = 'all' | 'document' | 'notes' | 'folders' | 'bookma
 export type ViewMode = 'live' | 'detail';
 export type EditorMode = 'stylus' | 'typing' | 'reading';
 
-export type DrawingTool = 'highlighter' | 'pen' | 'fineliner' | 'eraser' | 'lasso' | 'shape';
+export type DrawingTool =
+  | 'highlighter'
+  | 'pen'
+  | 'fineliner'
+  | 'eraser'
+  | 'lasso'
+  | 'shape'
+  | 'laser'
+  | 'tape';
 export type PenType = 'fountain' | 'calligraphy' | 'fineliner' | 'pencil' | 'brush';
 export type ShapeKind = 'line' | 'rect' | 'ellipse' | 'arrow';
 export type EraserBehavior = 'stroke' | 'area';
+export type LineStyle = 'solid' | 'dashed' | 'dotted' | 'dash-dot';
+export type HighlighterShape = 'chisel' | 'rounded';
+export type LaserStyle = 'line' | 'bordered' | 'dot';
+export type LaserColorMode = 'rainbow' | 'single';
+export type TapePattern =
+  | 'solid'
+  | 'stripes-blue'
+  | 'stripes-pink'
+  | 'dots'
+  | 'diagonal'
+  | 'grid'
+  | 'waves';
+
+export interface HighlighterConfig {
+  shape: HighlighterShape;
+  width: number;
+  opacity: number;
+  color: string;
+  straighten: boolean;
+}
+
+export interface LaserConfig {
+  style: LaserStyle;
+  colorMode: LaserColorMode;
+  color: string;
+  borderColor: string;
+  fillColor: string;
+}
+
+export interface TapeConfig {
+  mode: 'color' | 'pattern';
+  color: string;
+  pattern: TapePattern;
+  width: number;
+  straighten: boolean;
+}
+
+export interface EraserConfig {
+  size: number;
+  highlighterOnly: boolean;
+  tapeOnly: boolean;
+}
 
 export type PageTemplate =
   | 'blank'
@@ -32,6 +82,8 @@ export type PageTemplateCategory = 'basic' | 'academic' | 'planners' | 'journals
 
 export type ScrollDirection = 'vertical' | 'horizontal' | 'two-page';
 export type PageBackgroundId = 'transparent' | 'paper-white' | 'warm-cream' | 'soft-blush' | 'pale-ice' | 'dark-ink';
+export type PageSizeId = 'auto' | 'a4' | 'a5' | 'letter' | 'legal' | 'wide';
+export type PageOrientation = 'vertical' | 'horizontal';
 
 export interface StrokePoint {
   x: number;
@@ -46,13 +98,20 @@ export interface StrokePoint {
 export interface Stroke {
   id: string;
   color: string;
-  tool: 'pen' | 'highlighter' | 'fineliner' | 'shape';
+  tool: 'pen' | 'highlighter' | 'fineliner' | 'shape' | 'tape';
   penType?: PenType;
   shapeKind?: ShapeKind;
+  lineStyle?: LineStyle;
+  highlighterShape?: HighlighterShape;
+  tapePattern?: TapePattern;
+  peeled?: boolean;
+  variableThickness?: boolean;
   width: number;
   opacity?: number;
   points: StrokePoint[];
   straightened?: boolean;
+  audioRecordingId?: string;
+  audioTimeMs?: number;
 }
 
 export type AttachmentKind = 'image' | 'pdf' | 'audio' | 'recording' | 'scan';
@@ -64,6 +123,7 @@ export interface AttachmentRef {
   mimeType: string;
   size: number;
   createdAt: number;
+  durationMs?: number;
   x?: number;
   y?: number;
   width?: number;
@@ -96,6 +156,7 @@ export interface NotePage {
   textBoxes: TextBoxItem[];
   template?: PageTemplate;
   background?: PageBackgroundId;
+  pdfPageImageId?: string;
 }
 
 export interface CoverConfig {
@@ -104,6 +165,33 @@ export interface CoverConfig {
   palette: CoverPaletteId;
   style: CoverStyleId;
   sticker: CoverStickerId;
+}
+
+export interface NoteEditorPrefs {
+  drawingTool: DrawingTool;
+  penType: PenType;
+  shapeKind: ShapeKind;
+  currentColor: string;
+  strokeWidth: number;
+  strokeOpacity: number;
+  lineStyle: LineStyle;
+  variableThickness: boolean;
+  straightenLines: boolean;
+  highlighterConfig: HighlighterConfig;
+  laserConfig: LaserConfig;
+  tapeConfig: TapeConfig;
+  eraserConfig: EraserConfig;
+  fontIdx: number;
+  sizeIdx: number;
+  spacingIdx: number;
+  alignMode: 'left' | 'center' | 'right';
+  inkLayerVisible: boolean;
+  canvasLocked: boolean;
+  zoom?: number;
+  toolbarSwatches?: string[];
+  typingSwatches?: string[];
+  typingColor?: string;
+  typingHighlightColor?: string;
 }
 
 export interface NoteItem {
@@ -123,6 +211,8 @@ export interface NoteItem {
   pageTemplate: PageTemplate;
   scrollDirection: ScrollDirection;
   pageBackground: PageBackgroundId;
+  pageSize?: PageSizeId;
+  pageOrientation?: PageOrientation;
   adjustDarkMode: boolean;
   cover: CoverConfig;
   pages: NotePage[];
@@ -130,6 +220,7 @@ export interface NoteItem {
   defaultEditorMode: EditorMode;
   fingerDrawing: boolean;
   mathsSolver: boolean;
+  editorPrefs?: Partial<NoteEditorPrefs>;
 }
 
 export interface FolderItem {
@@ -146,7 +237,18 @@ export interface FolderItem {
 export type InputSourceKind = 'pen' | 'touch' | 'mouse' | 'unknown';
 export type PalmRejectionMode = 'strict' | 'balanced' | 'relaxed';
 export type PressureCurve = 'linear' | 'soft' | 'firm' | 's-curve';
-export type ButtonShortcut = 'none' | 'eraser' | 'undo' | 'lasso' | 'toggle-mode';
+export type StylusButtonId = 'primary' | 'secondary' | 'eraser';
+export type ButtonShortcut =
+  | 'none'
+  | 'eraser'
+  | 'laser'
+  | 'tape'
+  | 'brush'
+  | 'pen'
+  | 'highlighter'
+  | 'lasso'
+  | 'undo'
+  | 'toggle-mode';
 export type PreferredStylusProfile =
   | 'auto'
   | 'samsung-spen'
@@ -191,6 +293,8 @@ export interface NormalizedInputPoint {
   buttons: number;
   isEraserButton: boolean;
   isBarrelButton: boolean;
+  isSecondaryButton: boolean;
+  activeButtonId: StylusButtonId | null;
   isHover: boolean;
   timestamp: number;
   phase: 'hover' | 'down' | 'move' | 'up' | 'cancel';
@@ -208,6 +312,8 @@ export interface StylusSettings {
   tiltResponse: boolean;
   hoverPreview: boolean;
   buttonShortcut: ButtonShortcut;
+  secondaryButtonShortcut: ButtonShortcut;
+  eraserButtonShortcut: ButtonShortcut;
   eraserBehavior: EraserBehavior;
 }
 

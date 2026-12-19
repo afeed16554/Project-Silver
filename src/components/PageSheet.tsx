@@ -2,18 +2,27 @@ import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
 import { FileText, Mic, Plus, StickyNote, Trash2, X } from 'lucide-react';
 import { COVER_PALETTES, PAGE_BACKGROUND_STYLES } from '../data/seed';
 import {
+  eraseAreaFromStrokes,
   getSelectionBounds,
   pointHitsStroke,
   pointInPolygon,
-  renderSingleStroke,
   StrokeRenderer,
+  type LaserTrailPoint,
 } from '../engine/stylus/StrokeRenderer';
+import { countSyncedStrokesForRecording, formatDurationMs } from '../engine/audio/voiceRecorder';
 import { StylusInputManager } from '../engine/stylus/StylusInputManager';
+import { resolveButtonShortcut } from '../engine/stylus/stylusButtons';
 import { stripHtmlToExcerpt } from '../store/useWorkspaceStore';
+import { getPageLayoutMetrics, mapClientPointToLogicalCanvas } from '../utils/pageGeometry';
 import type {
+  ButtonShortcut,
   DrawingTool,
   EditorMode,
   EraserBehavior,
+  EraserConfig,
+  HighlighterConfig,
+  LaserConfig,
+  LineStyle,
   NormalizedInputPoint,
   NoteItem,
   NotePage,
@@ -24,6 +33,7 @@ import type {
   Stroke,
   StrokePoint,
   StylusSettings,
+  TapeConfig,
 } from '../types';
 import { StickerIcon } from './NoteThumbnail';
 
@@ -31,6 +41,7 @@ export interface PageSheetHandle {
   undo: () => void;
   redo: () => void;
   deleteSelectedStrokes: () => boolean;
+  flushTypingHtml: () => void;
   getTypingEl: () => HTMLDivElement | null;
   getRootEl: () => HTMLElement | null;
 }
@@ -48,7 +59,13 @@ interface PageSheetProps {
   currentColor: string;
   strokeWidth: number;
   strokeOpacity: number;
+  lineStyle: LineStyle;
+  variableThickness: boolean;
   straightenLines: boolean;
+  highlighterConfig: HighlighterConfig;
+  laserConfig: LaserConfig;
+  tapeConfig: TapeConfig;
+  eraserConfig: EraserConfig;
   canvasLocked: boolean;
   inkLayerVisible: boolean;
   fontFamily: string;
@@ -57,8 +74,15 @@ interface PageSheetProps {
   stylusSettings: StylusSettings;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error';
   attachmentUrls: Map<string, string>;
+  activeRecording: { id: string; getElapsedMs: () => number } | null;
+  playingAudio: { id: string; currentTimeMs: number } | null;
+  onAudioPlaybackUpdate: (attId: string | null, currentTimeMs: number) => void;
   onActivatePage: (index: number) => void;
-  onUpdateNote: (noteId: string, updater: (n: NoteItem) => NoteItem) => void;
+  onUpdateNote: (
+    noteId: string,
+    updater: (n: NoteItem) => NoteItem,
+    options?: { immediate?: boolean },
+  ) => void;
   onRemoveAttachment: (pageIndex: number, attId: string) => void;
   onSwitchMode: (mode: EditorMode) => void;
   onBarrelUndo: () => void;
@@ -124,7 +148,13 @@ function PageSheetInner({
   currentColor,
   strokeWidth,
   strokeOpacity,
+  lineStyle,
+  variableThickness,
   straightenLines,
+  highlighterConfig,
+  laserConfig,
+  tapeConfig,
+  eraserConfig,
   canvasLocked,
   inkLayerVisible,
   fontFamily,
@@ -133,6 +163,9 @@ function PageSheetInner({
   stylusSettings,
   saveStatus,
   attachmentUrls,
+  activeRecording,
+  playingAudio,
+  onAudioPlaybackUpdate,
   onActivatePage,
   onUpdateNote,
   onRemoveAttachment,
@@ -147,6 +180,8 @@ function PageSheetInner({
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const typingRef = useRef<HTMLDivElement | null>(null);
+  const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const logicalSizeRef = useRef<{ width: number; height: number }>({ width: 800, height: 1000 });
 
   const inputMgrRef = useRef(new StylusInputManager());
   const rendererRef = useRef(new StrokeRenderer());
@@ -165,9 +200,17 @@ function PageSheetInner({
   const dragModeRef = useRef<'none' | 'move' | 'resize'>('none');
   const lastDragPtRef = useRef<{ x: number; y: number } | null>(null);
   const hoverPtRef = useRef<NormalizedInputPoint | null>(null);
+  const eraserCursorRef = useRef<{ x: number; y: number } | null>(null);
   const eraserActiveRef = useRef(false);
+  const eraserDirtyRef = useRef(false);
+  const laserTrailRef = useRef<LaserTrailPoint[]>([]);
+  const laserFadeRafRef = useRef<number | null>(null);
+  const tapeDownPtRef = useRef<{ x: number; y: number; moved: boolean } | null>(null);
   const isDrawingRef = useRef(false);
   const overlayRafRef = useRef<number | null>(null);
+  const buttonToolOverrideRef = useRef<DrawingTool | null>(null);
+  const buttonPenOverrideRef = useRef<PenType | null>(null);
+  const buttonShortcutRef = useRef<ButtonShortcut>('none');
 
   // Smooth finger-scroll state (when touch scrolling over the touch-none stylus canvas)
   const fingerScrollRef = useRef<{
@@ -218,6 +261,20 @@ function PageSheetInner({
       selectedIdsRef.current.size > 0
         ? getSelectionBounds(strokesRef.current, selectedIdsRef.current)
         : null;
+    const now = performance.now();
+    // Prune faded laser trail points automatically
+    if (laserTrailRef.current.length > 0) {
+      const maxAge = laserConfig.style === 'dot' ? 900 : 1350;
+      laserTrailRef.current = laserTrailRef.current.filter((p) => now - p.t < maxAge);
+    }
+
+    const effectiveTool = buttonToolOverrideRef.current ?? drawingTool;
+    const showEraserCircle =
+      mode === 'stylus' &&
+      !canvasLocked &&
+      eraserCursorRef.current !== null &&
+      (eraserActiveRef.current || effectiveTool === 'eraser');
+
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     rendererRef.current.renderOverlay(ctx, cssW, cssH, {
@@ -225,23 +282,81 @@ function PageSheetInner({
       predictedPoints: predictedPointsRef.current,
       selectedBounds,
       lassoPath: lassoPathRef.current,
+      laserTrail: laserTrailRef.current,
+      laserConfig,
+      laserNow: now,
       hoverPoint: isDrawingRef.current ? null : hoverPtRef.current,
-      hoverColor: drawingTool === 'eraser' ? '#EF4444' : currentColor,
-      hoverWidth: strokeWidth,
+      hoverColor:
+        effectiveTool === 'highlighter'
+          ? highlighterConfig.color
+          : effectiveTool === 'tape'
+            ? tapeConfig.color
+            : effectiveTool === 'laser'
+              ? laserConfig.color
+              : currentColor,
+      hoverWidth:
+        effectiveTool === 'highlighter'
+          ? highlighterConfig.width * 2
+          : effectiveTool === 'tape'
+            ? tapeConfig.width * 0.5
+            : strokeWidth,
       showHover: stylusSettings.hoverPreview && mode === 'stylus' && isActive,
+      eraserCursor: showEraserCircle && eraserCursorRef.current
+        ? {
+            x: eraserCursorRef.current.x,
+            y: eraserCursorRef.current.y,
+            radius: Math.max(6, eraserConfig.size * 0.5),
+          }
+        : null,
+      audioSync: playingAudio
+        ? {
+            recordingId: playingAudio.id,
+            playbackMs: playingAudio.currentTimeMs,
+            strokes: strokesRef.current,
+          }
+        : null,
     });
     ctx.restore();
-  }, [currentColor, drawingTool, isActive, mode, strokeWidth, stylusSettings.hoverPreview]);
+  }, [
+    canvasLocked,
+    currentColor,
+    drawingTool,
+    eraserConfig.size,
+    highlighterConfig.color,
+    highlighterConfig.width,
+    isActive,
+    laserConfig,
+    mode,
+    playingAudio,
+    strokeWidth,
+    stylusSettings.hoverPreview,
+    tapeConfig.color,
+    tapeConfig.width,
+  ]);
 
   const scheduleOverlayRedraw = useCallback(() => {
     if (overlayRafRef.current !== null) return;
     overlayRafRef.current = window.requestAnimationFrame(flushOverlayNow);
   }, [flushOverlayNow]);
 
+  const ensureLaserFadeLoop = useCallback(() => {
+    if (laserFadeRafRef.current !== null) return;
+    const tick = () => {
+      flushOverlayNow();
+      if (laserTrailRef.current.length > 0) {
+        laserFadeRafRef.current = window.requestAnimationFrame(tick);
+      } else {
+        laserFadeRafRef.current = null;
+      }
+    };
+    laserFadeRafRef.current = window.requestAnimationFrame(tick);
+  }, [flushOverlayNow]);
+
   // Cleanup pending rAF timers on unmount
   useEffect(() => {
     return () => {
       if (overlayRafRef.current !== null) window.cancelAnimationFrame(overlayRafRef.current);
+      if (laserFadeRafRef.current !== null) window.cancelAnimationFrame(laserFadeRafRef.current);
       stopMomentum();
     };
   }, [stopMomentum]);
@@ -301,17 +416,28 @@ function PageSheetInner({
     }
   }, [page.html, page.id]);
 
-  // Resize DPR-aware committed + live canvases to match sheet dimensions
+  // Redraw overlay smoothly whenever synced audio playback ticks
+  useEffect(() => {
+    if (playingAudio) {
+      scheduleOverlayRedraw();
+    } else {
+      scheduleOverlayRedraw();
+    }
+  }, [playingAudio, scheduleOverlayRedraw]);
+
+  // Resize DPR-aware committed + live canvases using unscaled layout dimensions (zoom-invariant)
   useEffect(() => {
     const resize = () => {
       const committed = committedCanvasRef.current;
       const live = liveCanvasRef.current;
       const sheet = sheetRef.current;
       if (!committed || !live || !sheet) return;
-      const rect = sheet.getBoundingClientRect();
+      const cssW = Math.max(1, sheet.offsetWidth || Math.round(sheet.getBoundingClientRect().width));
+      const cssH = Math.max(1, sheet.offsetHeight || Math.round(sheet.getBoundingClientRect().height));
+      logicalSizeRef.current = { width: cssW, height: cssH };
       const dpr = getDpr();
-      const nextW = Math.max(1, Math.round(rect.width * dpr));
-      const nextH = Math.max(1, Math.round(rect.height * dpr));
+      const nextW = Math.max(1, Math.round(cssW * dpr));
+      const nextH = Math.max(1, Math.round(cssH * dpr));
       if (committed.width === nextW && committed.height === nextH) return;
       committed.width = nextW;
       committed.height = nextH;
@@ -378,60 +504,74 @@ function PageSheetInner({
     return true;
   }, [commitStrokes, pushUndoSnapshot, redrawCommitted, scheduleOverlayRedraw]);
 
+  const saveTypingHtml = useCallback(
+    (immediate = false) => {
+      const el = typingRef.current;
+      if (!el) return;
+      const html = el.innerHTML;
+      if (html === page.html) return;
+      onUpdateNote(
+        note.id,
+        (prev) => ({
+          ...prev,
+          excerpt: pageIndex === 0 ? stripHtmlToExcerpt(html) : prev.excerpt,
+          pages: prev.pages.map((p) => (p.id === page.id ? { ...p, html } : p)),
+        }),
+        immediate ? { immediate: true } : undefined,
+      );
+    },
+    [note.id, onUpdateNote, page.html, page.id, pageIndex],
+  );
+
   useEffect(() => {
     onRegisterHandle(page.id, {
       undo: handleUndo,
       redo: handleRedo,
       deleteSelectedStrokes,
+      flushTypingHtml: () => saveTypingHtml(true),
       getTypingEl: () => typingRef.current,
       getRootEl: () => sheetRef.current,
     });
     return () => onRegisterHandle(page.id, null);
-  }, [deleteSelectedStrokes, handleRedo, handleUndo, onRegisterHandle, page.id]);
+  }, [deleteSelectedStrokes, handleRedo, handleUndo, onRegisterHandle, page.id, saveTypingHtml]);
 
   const eraseAtPoint = useCallback(
     (x: number, y: number) => {
       const behavior: EraserBehavior = stylusSettings.eraserBehavior;
-      const radius = Math.max(12, strokeWidth * 2.5);
+      const radius = Math.max(6, eraserConfig.size * 0.5);
+      const filter = {
+        highlighterOnly: eraserConfig.highlighterOnly,
+        tapeOnly: eraserConfig.tapeOnly,
+      };
       if (behavior === 'stroke') {
-        const next = strokesRef.current.filter((s) => !pointHitsStroke(x, y, s, radius));
+        const next = strokesRef.current.filter((s) => {
+          const matchesFilter =
+            (!filter.highlighterOnly || s.tool === 'highlighter') &&
+            (!filter.tapeOnly || s.tool === 'tape');
+          if (!matchesFilter) return true;
+          return !pointHitsStroke(x, y, s, radius);
+        });
         if (next.length !== strokesRef.current.length) {
-          commitStrokes(next);
+          strokesRef.current = next;
+          eraserDirtyRef.current = true;
           redrawCommitted();
         }
       } else {
-        let changed = false;
-        const result: Stroke[] = [];
-        for (const s of strokesRef.current) {
-          let currentPts: StrokePoint[] = [];
-          for (const p of s.points) {
-            if (Math.hypot(p.x - x, p.y - y) <= radius) {
-              changed = true;
-              if (currentPts.length >= 2) {
-                result.push({
-                  ...s,
-                  id: `${s.id}-${Math.random().toString(36).slice(2, 6)}`,
-                  points: currentPts,
-                });
-              }
-              currentPts = [];
-            } else {
-              currentPts.push(p);
-            }
-          }
-          if (currentPts.length >= 2) {
-            result.push({ ...s, points: currentPts });
-          } else if (currentPts.length === 1 && !changed) {
-            result.push(s);
-          }
-        }
-        if (changed) {
-          commitStrokes(result);
+        const res = eraseAreaFromStrokes(strokesRef.current, x, y, radius, filter);
+        if (res.changed) {
+          strokesRef.current = res.strokes;
+          eraserDirtyRef.current = true;
           redrawCommitted();
         }
       }
     },
-    [commitStrokes, redrawCommitted, strokeWidth, stylusSettings.eraserBehavior],
+    [
+      eraserConfig.highlighterOnly,
+      eraserConfig.size,
+      eraserConfig.tapeOnly,
+      redrawCommitted,
+      stylusSettings.eraserBehavior,
+    ],
   );
 
   const appendSmoothedPoint = (pt: NormalizedInputPoint) => {
@@ -538,7 +678,11 @@ function PageSheetInner({
       stopMomentum();
       const scroller = canvas.closest('[data-editor-scroll]') as HTMLElement | null;
       if (scroller) {
-        canvas.setPointerCapture(e.pointerId);
+        try {
+          canvas.setPointerCapture(e.pointerId);
+        } catch {
+          // Ignore when synthetic/cancelled pointer is not active
+        }
         fingerScrollRef.current = {
           pointerId: e.pointerId,
           lastX: e.clientX,
@@ -573,6 +717,7 @@ function PageSheetInner({
       bounds,
       mergedSettings,
       false,
+      logicalSizeRef.current,
     );
     const pt = bundle.points[0];
     if (!pt || !bundle.decision.allowDraw) {
@@ -580,36 +725,91 @@ function PageSheetInner({
       return;
     }
 
-    canvas.setPointerCapture(e.pointerId);
-
-    if (pt.isBarrelButton && !pt.isEraserButton) {
-      if (stylusSettings.buttonShortcut === 'undo') {
-        if (isPen) activePenPointerIdRef.current = null;
-        onBarrelUndo();
-        return;
-      }
-      if (stylusSettings.buttonShortcut === 'toggle-mode') {
-        if (isPen) activePenPointerIdRef.current = null;
-        onSwitchMode('typing');
-        return;
-      }
+    try {
+      canvas.setPointerCapture(e.pointerId);
+    } catch {
+      // Ignore when synthetic/cancelled pointer is not active
     }
 
-    const effectiveEraser =
-      drawingTool === 'eraser' ||
-      pt.isEraserButton ||
-      (pt.isBarrelButton && stylusSettings.buttonShortcut === 'eraser');
+    const shortcut: ButtonShortcut = pt.activeButtonId
+      ? resolveButtonShortcut(pt.activeButtonId, stylusSettings)
+      : 'none';
+    buttonShortcutRef.current = shortcut;
+    buttonToolOverrideRef.current = null;
+    buttonPenOverrideRef.current = null;
 
-    if (effectiveEraser) {
-      pushUndoSnapshot();
-      eraserActiveRef.current = true;
-      isDrawingRef.current = true;
-      onDrawingStateChange(true);
-      eraseAtPoint(pt.x, pt.y);
+    if (shortcut === 'undo') {
+      if (isPen) activePenPointerIdRef.current = null;
+      buttonShortcutRef.current = 'none';
+      onBarrelUndo();
+      return;
+    }
+    if (shortcut === 'toggle-mode') {
+      if (isPen) activePenPointerIdRef.current = null;
+      buttonShortcutRef.current = 'none';
+      onSwitchMode('typing');
       return;
     }
 
-    if (drawingTool === 'lasso') {
+    if (shortcut === 'eraser') buttonToolOverrideRef.current = 'eraser';
+    else if (shortcut === 'laser') buttonToolOverrideRef.current = 'laser';
+    else if (shortcut === 'tape') buttonToolOverrideRef.current = 'tape';
+    else if (shortcut === 'highlighter') buttonToolOverrideRef.current = 'highlighter';
+    else if (shortcut === 'lasso') buttonToolOverrideRef.current = 'lasso';
+    else if (shortcut === 'brush') {
+      buttonToolOverrideRef.current = 'pen';
+      buttonPenOverrideRef.current = 'brush';
+    } else if (shortcut === 'pen') {
+      buttonToolOverrideRef.current = 'pen';
+      buttonPenOverrideRef.current = 'fountain';
+    }
+
+    const effectiveTool = buttonToolOverrideRef.current ?? drawingTool;
+    const effectivePenType = buttonPenOverrideRef.current ?? penType;
+
+    if (effectiveTool === 'eraser') {
+      pushUndoSnapshot();
+      eraserActiveRef.current = true;
+      eraserDirtyRef.current = false;
+      eraserCursorRef.current = { x: pt.x, y: pt.y };
+      isDrawingRef.current = true;
+      onDrawingStateChange(true);
+      eraseAtPoint(pt.x, pt.y);
+      scheduleOverlayRedraw();
+      return;
+    }
+
+    // Laser pointer mode (fades live on overlay — never committed to strokes or PDF)
+    if (effectiveTool === 'laser') {
+      isDrawingRef.current = true;
+      onDrawingStateChange(true);
+      laserTrailRef.current = [{ x: pt.x, y: pt.y, t: performance.now() }];
+      ensureLaserFadeLoop();
+      return;
+    }
+
+    // Allow tapping any existing tape strip to peel/peek underneath in any drawing mode except eraser/lasso
+    if (effectiveTool !== 'lasso') {
+      const hitTapeIdx = [...strokesRef.current]
+        .reverse()
+        .findIndex((s) => s.tool === 'tape' && pointHitsStroke(pt.x, pt.y, s, 4));
+      if (hitTapeIdx !== -1 && effectiveTool !== 'tape') {
+        const realIdx = strokesRef.current.length - 1 - hitTapeIdx;
+        const target = strokesRef.current[realIdx];
+        const nextStrokes = strokesRef.current.map((s, i) =>
+          i === realIdx ? { ...s, peeled: !target.peeled } : s,
+        );
+        commitStrokes(nextStrokes);
+        redrawCommitted();
+        buttonToolOverrideRef.current = null;
+        buttonPenOverrideRef.current = null;
+        buttonShortcutRef.current = 'none';
+        if (isPen) activePenPointerIdRef.current = null;
+        return;
+      }
+    }
+
+    if (effectiveTool === 'lasso') {
       if (selectedIdsRef.current.size > 0) {
         const box = getSelectionBounds(strokesRef.current, selectedIdsRef.current);
         if (box) {
@@ -643,24 +843,59 @@ function PageSheetInner({
     isDrawingRef.current = true;
     onDrawingStateChange(true);
     const strokeTool: Stroke['tool'] =
-      drawingTool === 'shape'
+      effectiveTool === 'shape'
         ? 'shape'
-        : drawingTool === 'highlighter'
+        : effectiveTool === 'highlighter'
           ? 'highlighter'
-          : drawingTool === 'fineliner'
-            ? 'fineliner'
-            : 'pen';
+          : effectiveTool === 'tape'
+            ? 'tape'
+            : effectiveTool === 'fineliner'
+              ? 'fineliner'
+              : 'pen';
+
+    if (strokeTool === 'tape') {
+      tapeDownPtRef.current = { x: pt.x, y: pt.y, moved: false };
+    } else {
+      tapeDownPtRef.current = null;
+    }
 
     smoothedPtRef.current = { x: pt.x, y: pt.y };
     predictedPointsRef.current = [];
     activeStrokeRef.current = {
       id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      color: currentColor,
+      color:
+        strokeTool === 'highlighter'
+          ? highlighterConfig.color
+          : strokeTool === 'tape'
+            ? tapeConfig.color
+            : currentColor,
       tool: strokeTool,
-      penType: strokeTool === 'pen' ? penType : strokeTool === 'fineliner' ? 'fineliner' : undefined,
+      penType: strokeTool === 'pen' ? effectivePenType : strokeTool === 'fineliner' ? 'fineliner' : undefined,
       shapeKind: strokeTool === 'shape' ? shapeKind : undefined,
-      width: strokeWidth,
-      opacity: strokeOpacity,
+      lineStyle: strokeTool === 'pen' || strokeTool === 'fineliner' ? lineStyle : undefined,
+      variableThickness:
+        strokeTool === 'pen' || strokeTool === 'fineliner' ? variableThickness : undefined,
+      highlighterShape: strokeTool === 'highlighter' ? highlighterConfig.shape : undefined,
+      tapePattern:
+        strokeTool === 'tape'
+          ? tapeConfig.mode === 'pattern'
+            ? tapeConfig.pattern
+            : 'solid'
+          : undefined,
+      peeled: strokeTool === 'tape' ? false : undefined,
+      width:
+        strokeTool === 'highlighter'
+          ? highlighterConfig.width
+          : strokeTool === 'tape'
+            ? tapeConfig.width
+            : strokeWidth,
+      opacity: strokeTool === 'highlighter' ? highlighterConfig.opacity : strokeOpacity,
+      ...(activeRecording
+        ? {
+            audioRecordingId: activeRecording.id,
+            audioTimeMs: activeRecording.getElapsedMs(),
+          }
+        : {}),
       points: [
         {
           x: pt.x,
@@ -720,12 +955,27 @@ function PageSheetInner({
       bounds,
       stylusSettings,
       true,
+      logicalSizeRef.current,
     );
     const lastPt = bundle.points[bundle.points.length - 1];
     hoverPtRef.current = lastPt ?? null;
 
+    const hoverShortcut = lastPt?.activeButtonId
+      ? resolveButtonShortcut(lastPt.activeButtonId, stylusSettings)
+      : 'none';
+    const effectiveTool =
+      buttonToolOverrideRef.current ??
+      (!isDrawingRef.current && hoverShortcut === 'eraser' ? 'eraser' : drawingTool);
+
+    // Keep eraser pointer ring synced at ALL times (hover AND drag)
+    if (lastPt && (effectiveTool === 'eraser' || eraserActiveRef.current)) {
+      eraserCursorRef.current = { x: lastPt.x, y: lastPt.y };
+    } else if (!eraserActiveRef.current) {
+      eraserCursorRef.current = null;
+    }
+
     if (!isDrawingRef.current) {
-      if (stylusSettings.hoverPreview && mode === 'stylus' && isActive) {
+      if ((stylusSettings.hoverPreview || effectiveTool === 'eraser') && mode === 'stylus' && isActive) {
         scheduleOverlayRedraw();
       }
       return;
@@ -736,11 +986,24 @@ function PageSheetInner({
     }
 
     if (eraserActiveRef.current) {
-      for (const p of bundle.points) eraseAtPoint(p.x, p.y);
+      for (const p of bundle.points) {
+        eraserCursorRef.current = { x: p.x, y: p.y };
+        eraseAtPoint(p.x, p.y);
+      }
+      scheduleOverlayRedraw();
       return;
     }
 
-    if (drawingTool === 'lasso' && lastPt) {
+    if (effectiveTool === 'laser') {
+      const now = performance.now();
+      for (const p of bundle.points) {
+        laserTrailRef.current.push({ x: p.x, y: p.y, t: now });
+      }
+      ensureLaserFadeLoop();
+      return;
+    }
+
+    if (effectiveTool === 'lasso' && lastPt) {
       if (dragModeRef.current === 'move' && lastDragPtRef.current) {
         const dx = lastPt.x - lastDragPtRef.current.x;
         const dy = lastPt.y - lastDragPtRef.current.y;
@@ -793,6 +1056,11 @@ function PageSheetInner({
         ];
         predictedPointsRef.current = [];
       } else {
+        if (activeStrokeRef.current.tool === 'tape' && tapeDownPtRef.current && lastPt) {
+          if (Math.hypot(lastPt.x - tapeDownPtRef.current.x, lastPt.y - tapeDownPtRef.current.y) > 8) {
+            tapeDownPtRef.current.moved = true;
+          }
+        }
         for (const p of bundle.points) {
           appendSmoothedPoint(p);
         }
@@ -803,11 +1071,19 @@ function PageSheetInner({
         if (typeof native.getPredictedEvents === 'function' && activeStrokeRef.current.points.length > 0) {
           const pred = native.getPredictedEvents();
           const lastP = activeStrokeRef.current.points[activeStrokeRef.current.points.length - 1].p ?? 0.5;
-          predictedPointsRef.current = pred.slice(0, 2).map((ev) => ({
-            x: ev.clientX - bounds.left,
-            y: ev.clientY - bounds.top,
-            p: lastP,
-          }));
+          predictedPointsRef.current = pred.slice(0, 2).map((ev) => {
+            const mapped = mapClientPointToLogicalCanvas(
+              ev.clientX,
+              ev.clientY,
+              bounds,
+              logicalSizeRef.current,
+            );
+            return {
+              x: mapped.x,
+              y: mapped.y,
+              p: lastP,
+            };
+          });
         } else {
           predictedPointsRef.current = [];
         }
@@ -839,7 +1115,17 @@ function PageSheetInner({
       activePenPointerIdRef.current = null;
     }
 
-    if (!isDrawingRef.current) return;
+    if (!isDrawingRef.current) {
+      buttonToolOverrideRef.current = null;
+      buttonPenOverrideRef.current = null;
+      buttonShortcutRef.current = 'none';
+      return;
+    }
+    const effectiveTool = buttonToolOverrideRef.current ?? drawingTool;
+    buttonToolOverrideRef.current = null;
+    buttonPenOverrideRef.current = null;
+    buttonShortcutRef.current = 'none';
+
     isDrawingRef.current = false;
     cachedBoundsRef.current = null;
     smoothedPtRef.current = null;
@@ -848,11 +1134,23 @@ function PageSheetInner({
 
     if (eraserActiveRef.current) {
       eraserActiveRef.current = false;
+      if (eraserDirtyRef.current) {
+        eraserDirtyRef.current = false;
+        commitStrokes([...strokesRef.current]);
+      }
+      if (pointerType !== 'pen') {
+        eraserCursorRef.current = null;
+      }
       scheduleOverlayRedraw();
       return;
     }
 
-    if (drawingTool === 'lasso') {
+    if (effectiveTool === 'laser') {
+      ensureLaserFadeLoop();
+      return;
+    }
+
+    if (effectiveTool === 'lasso') {
       if (dragModeRef.current !== 'none') {
         dragModeRef.current = 'none';
         lastDragPtRef.current = null;
@@ -880,41 +1178,69 @@ function PageSheetInner({
     if (activeStrokeRef.current) {
       const s = activeStrokeRef.current;
       activeStrokeRef.current = null;
-      if (straightenLines && s.tool !== 'shape' && s.points.length > 2) {
+
+      // Short tap in Tape mode toggles peel/reveal on any existing tape strip underneath
+      if (s.tool === 'tape' && tapeDownPtRef.current && !tapeDownPtRef.current.moved) {
+        const tap = tapeDownPtRef.current;
+        tapeDownPtRef.current = null;
+        const hitTapeIdx = [...strokesRef.current]
+          .reverse()
+          .findIndex((st) => st.tool === 'tape' && pointHitsStroke(tap.x, tap.y, st, 6));
+        if (hitTapeIdx !== -1) {
+          const realIdx = strokesRef.current.length - 1 - hitTapeIdx;
+          const target = strokesRef.current[realIdx];
+          undoStackRef.current.pop();
+          const nextStrokes = strokesRef.current.map((st, i) =>
+            i === realIdx ? { ...st, peeled: !target.peeled } : st,
+          );
+          commitStrokes(nextStrokes);
+          redrawCommitted();
+          flushOverlayNow();
+          return;
+        }
+      }
+      tapeDownPtRef.current = null;
+
+      const shouldStraighten =
+        s.tool === 'highlighter'
+          ? highlighterConfig.straighten
+          : s.tool === 'tape'
+            ? tapeConfig.straighten
+            : straightenLines && s.tool !== 'shape';
+
+      if (shouldStraighten && s.points.length > 2) {
         s.points = [s.points[0], s.points[s.points.length - 1]];
         s.straightened = true;
       }
-      // Fast path: paint only the finished stroke onto the committed bitmap, then clear live overlay
-      const committed = committedCanvasRef.current;
-      if (committed) {
-        const ctx = committed.getContext('2d');
-        if (ctx) {
-          const dpr = getDpr();
-          ctx.save();
-          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-          renderSingleStroke(ctx, s);
-          ctx.restore();
-        }
-      }
-      commitStrokes([...strokesRef.current, s]);
+
+      const nextStrokes = [...strokesRef.current, s];
+      commitStrokes(nextStrokes);
+      redrawCommitted();
       flushOverlayNow();
     }
   };
 
-  const saveTypingHtml = useCallback(() => {
-    const el = typingRef.current;
-    if (!el) return;
-    const html = el.innerHTML;
-    onUpdateNote(note.id, (prev) => ({
-      ...prev,
-      excerpt: pageIndex === 0 ? stripHtmlToExcerpt(html) : prev.excerpt,
-      pages: prev.pages.map((p, i) => (i === pageIndex ? { ...p, html } : p)),
-    }));
-  }, [note.id, onUpdateNote, pageIndex]);
+  const seekAndPlayAudio = useCallback(
+    (recordingId: string, timeMs: number) => {
+      const audio = audioElsRef.current.get(recordingId);
+      if (!audio) return;
+      audio.currentTime = Math.max(0, timeMs / 1000);
+      void audio.play().catch(() => {
+        // Ignore autoplay restrictions gracefully
+      });
+      onAudioPlaybackUpdate(recordingId, timeMs);
+    },
+    [onAudioPlaybackUpdate],
+  );
 
   const bgId: PageBackgroundId = page.background ?? note.pageBackground;
   const bgMeta = PAGE_BACKGROUND_STYLES[bgId] ?? PAGE_BACKGROUND_STYLES.transparent;
   const effectiveTemplate: PageTemplate = page.template ?? note.pageTemplate;
+  const pdfBgUrl = page.pdfPageImageId ? attachmentUrls.get(page.pdfPageImageId) : undefined;
+  const layoutMetrics = useMemo(
+    () => getPageLayoutMetrics(note.pageSize, note.pageOrientation),
+    [note.pageSize, note.pageOrientation],
+  );
   const templateStyle = useMemo(
     () => getTemplateStyle(effectiveTemplate, bgMeta.isLight),
     [effectiveTemplate, bgMeta.isLight],
@@ -929,15 +1255,56 @@ function PageSheetInner({
     <article
       ref={sheetRef}
       data-page-index={pageIndex}
+      data-page-size={layoutMetrics.pageSize}
+      data-page-orientation={layoutMetrics.orientation}
       aria-label={`Page ${pageIndex + 1} of ${totalPages}`}
       onPointerDown={() => onActivatePage(pageIndex)}
-      className={`w-full relative rounded-xl ${bgMeta.bgClass} ${bgMeta.textClass} border overflow-hidden min-h-[680px] sm:min-h-[760px] shadow-md transition-[border-color] duration-150 ${
+      onClick={(e) => {
+        if (mode !== 'reading') return;
+        const sheet = sheetRef.current;
+        if (!sheet) return;
+        const bounds = sheet.getBoundingClientRect();
+        const pt = mapClientPointToLogicalCanvas(
+          e.clientX,
+          e.clientY,
+          bounds,
+          logicalSizeRef.current,
+        );
+        const syncedHit = [...strokesRef.current]
+          .reverse()
+          .find(
+            (s) =>
+              Boolean(s.audioRecordingId) &&
+              typeof s.audioTimeMs === 'number' &&
+              pointHitsStroke(pt.x, pt.y, s, 14),
+          );
+        if (syncedHit?.audioRecordingId && typeof syncedHit.audioTimeMs === 'number') {
+          seekAndPlayAudio(syncedHit.audioRecordingId, syncedHit.audioTimeMs);
+        }
+      }}
+      className={`w-full relative rounded-xl ${bgMeta.bgClass} ${bgMeta.textClass} border overflow-hidden ${
+        layoutMetrics.cssAspectRatio ? 'min-h-[320px]' : 'min-h-[680px] sm:min-h-[760px]'
+      } shadow-md transition-[border-color] duration-150 ${
         isActive ? 'border-dark-outline-variant/80' : 'border-dark-outline-variant/45'
       } ${note.scrollDirection === 'horizontal' ? 'shrink-0 snap-center' : ''} ${
         note.adjustDarkMode && bgMeta.isLight ? 'invert-[0.88] hue-rotate-180' : ''
       }`}
-      style={{ ...templateStyle, contain: 'layout paint' }}
+      style={{
+        ...templateStyle,
+        contain: 'layout paint',
+        ...(layoutMetrics.cssAspectRatio ? { aspectRatio: layoutMetrics.cssAspectRatio } : {}),
+      }}
     >
+      {/* Imported PDF Page Backdrop (annotatable with Stylus & Typing layers above) */}
+      {pdfBgUrl && (
+        <img
+          src={pdfBgUrl}
+          alt={`Imported ${page.label}`}
+          draggable={false}
+          className="pointer-events-none select-none absolute inset-0 w-full h-full object-contain bg-white z-0"
+        />
+      )}
+
       {/* Optional Cover Banner on Page 1 */}
       {note.cover.enabled && pageIndex === 0 && (
         <div
@@ -963,6 +1330,11 @@ function PageSheetInner({
             value={note.title}
             onChange={(e) =>
               onUpdateNote(note.id, (prev) => ({ ...prev, title: e.target.value }))
+            }
+            onBlur={(e) =>
+              onUpdateNote(note.id, (prev) => ({ ...prev, title: e.target.value }), {
+                immediate: true,
+              })
             }
             className="flex-1 bg-transparent border-0 p-0 font-mono text-mono-sm opacity-70 focus:opacity-100 focus:outline-none truncate"
           />
@@ -998,13 +1370,15 @@ function PageSheetInner({
         contentEditable={mode === 'typing'}
         suppressContentEditableWarning
         onFocus={() => onActivatePage(pageIndex)}
-        onInput={saveTypingHtml}
+        onInput={() => saveTypingHtml(false)}
+        onBlur={() => saveTypingHtml(true)}
+        onCompositionEnd={() => saveTypingHtml(true)}
         onClick={(e) => {
           const target = e.target as HTMLElement;
           if (target.tagName === 'LI' && target.hasAttribute('data-checked')) {
             const next = target.getAttribute('data-checked') === 'true' ? 'false' : 'true';
             target.setAttribute('data-checked', next);
-            saveTypingHtml();
+            saveTypingHtml(true);
           }
         }}
         style={{
@@ -1054,7 +1428,47 @@ function PageSheetInner({
                   />
                 )}
                 {url && (att.kind === 'audio' || att.kind === 'recording') && (
-                  <audio controls src={url} className="w-56 h-8" />
+                  <div className="flex flex-col gap-1.5">
+                    <audio
+                      ref={(el) => {
+                        if (el) audioElsRef.current.set(att.id, el);
+                        else audioElsRef.current.delete(att.id);
+                      }}
+                      controls
+                      preload="metadata"
+                      src={url}
+                      onPlay={(e) =>
+                        onAudioPlaybackUpdate(att.id, e.currentTarget.currentTime * 1000)
+                      }
+                      onTimeUpdate={(e) => {
+                        if (!e.currentTarget.paused) {
+                          onAudioPlaybackUpdate(att.id, e.currentTarget.currentTime * 1000);
+                        }
+                      }}
+                      onSeeked={(e) => {
+                        if (!e.currentTarget.paused) {
+                          onAudioPlaybackUpdate(att.id, e.currentTarget.currentTime * 1000);
+                        }
+                      }}
+                      onPause={() => onAudioPlaybackUpdate(null, 0)}
+                      onEnded={() => onAudioPlaybackUpdate(null, 0)}
+                      className="w-60 h-8"
+                    />
+                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-dark-on-surface-variant">
+                      <span>
+                        {typeof att.durationMs === 'number' ? formatDurationMs(att.durationMs) : 'Audio'}
+                      </span>
+                      {(() => {
+                        const syncedCount = countSyncedStrokesForRecording(page.strokes, att.id);
+                        if (syncedCount === 0) return null;
+                        return (
+                          <span className="px-1.5 py-0.5 rounded-full bg-ink-blue/20 text-ink-blue font-label text-[10px]">
+                            {syncedCount} synced {syncedCount === 1 ? 'stroke' : 'strokes'}
+                          </span>
+                        );
+                      })()}
+                    </div>
+                  </div>
                 )}
                 {url && att.kind === 'pdf' && (
                   <a
@@ -1085,14 +1499,18 @@ function PageSheetInner({
                 type="button"
                 aria-label="Delete sticky note"
                 onClick={() =>
-                  onUpdateNote(note.id, (prev) => ({
-                    ...prev,
-                    pages: prev.pages.map((p, i) =>
-                      i === pageIndex
-                        ? { ...p, stickyNotes: p.stickyNotes.filter((x) => x.id !== st.id) }
-                        : p,
-                    ),
-                  }))
+                  onUpdateNote(
+                    note.id,
+                    (prev) => ({
+                      ...prev,
+                      pages: prev.pages.map((p, i) =>
+                        i === pageIndex
+                          ? { ...p, stickyNotes: p.stickyNotes.filter((x) => x.id !== st.id) }
+                          : p,
+                      ),
+                    }),
+                    { immediate: true },
+                  )
                 }
                 className="opacity-65 hover:opacity-100"
               >
@@ -1119,6 +1537,25 @@ function PageSheetInner({
                 ),
               }))
             }
+            onBlur={(e) =>
+              onUpdateNote(
+                note.id,
+                (prev) => ({
+                  ...prev,
+                  pages: prev.pages.map((p, i) =>
+                    i === pageIndex
+                      ? {
+                          ...p,
+                          stickyNotes: p.stickyNotes.map((x) =>
+                            x.id === st.id ? { ...x, text: e.target.value } : x,
+                          ),
+                        }
+                      : p,
+                  ),
+                }),
+                { immediate: true },
+              )
+            }
             rows={3}
             className="w-full bg-transparent border-0 p-0 text-body-md resize-none focus:outline-none"
           />
@@ -1138,14 +1575,18 @@ function PageSheetInner({
                 type="button"
                 aria-label="Delete text box"
                 onClick={() =>
-                  onUpdateNote(note.id, (prev) => ({
-                    ...prev,
-                    pages: prev.pages.map((p, i) =>
-                      i === pageIndex
-                        ? { ...p, textBoxes: p.textBoxes.filter((x) => x.id !== tb.id) }
-                        : p,
-                    ),
-                  }))
+                  onUpdateNote(
+                    note.id,
+                    (prev) => ({
+                      ...prev,
+                      pages: prev.pages.map((p, i) =>
+                        i === pageIndex
+                          ? { ...p, textBoxes: p.textBoxes.filter((x) => x.id !== tb.id) }
+                          : p,
+                      ),
+                    }),
+                    { immediate: true },
+                  )
                 }
                 className="text-dark-on-surface-variant hover:text-ink-red"
               >
@@ -1172,6 +1613,25 @@ function PageSheetInner({
                 ),
               }))
             }
+            onBlur={(e) =>
+              onUpdateNote(
+                note.id,
+                (prev) => ({
+                  ...prev,
+                  pages: prev.pages.map((p, i) =>
+                    i === pageIndex
+                      ? {
+                          ...p,
+                          textBoxes: p.textBoxes.map((x) =>
+                            x.id === tb.id ? { ...x, text: e.target.value } : x,
+                          ),
+                        }
+                      : p,
+                  ),
+                }),
+                { immediate: true },
+              )
+            }
             rows={2}
             className="w-full bg-transparent border-0 p-1 text-body-md text-dark-primary resize focus:outline-none"
           />
@@ -1189,6 +1649,7 @@ function PageSheetInner({
       {/* Layer 2B: Live Active Stroke & Hover Overlay (120Hz rAF, touch-none so S Pen NEVER scrolls) */}
       <canvas
         ref={liveCanvasRef}
+        onContextMenu={(e) => e.preventDefault()}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={(e) => finishPointer(e.pointerId, e.pointerType, false)}
@@ -1196,6 +1657,7 @@ function PageSheetInner({
         onPointerLeave={() => {
           if (!isDrawingRef.current) {
             hoverPtRef.current = null;
+            eraserCursorRef.current = null;
             scheduleOverlayRedraw();
           }
         }}

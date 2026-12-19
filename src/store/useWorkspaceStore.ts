@@ -8,6 +8,7 @@ import {
   saveMetaToDB,
   saveNoteToDB,
 } from '../db/database';
+import { registerAndroidAppPause } from '../native/androidBridge';
 import type { EditorMode, FolderItem, NoteItem, NoteType, StylusSettings } from '../types';
 
 function formatTimeNow(): string {
@@ -30,7 +31,7 @@ export function formatRelativeTime(ts: number): string {
 
 export function stripHtmlToExcerpt(html: string): string {
   const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
-  if (!text) return 'Blank canvas ready for typing and stylus ink.';
+  if (!text) return '';
   return text.length > 105 ? `${text.slice(0, 102)}...` : text;
 }
 
@@ -44,8 +45,14 @@ export function useWorkspaceStore() {
   const [error, setError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
 
+  const notesRef = useRef<NoteItem[]>([]);
   const pendingNotesRef = useRef<Map<string, NoteItem>>(new Map());
   const flushTimerRef = useRef<number | null>(null);
+
+  const commitNotesState = useCallback((nextNotes: NoteItem[]) => {
+    notesRef.current = nextNotes;
+    setNotes(nextNotes);
+  }, []);
 
   const flushPendingSaves = useCallback(async () => {
     if (flushTimerRef.current !== null) {
@@ -58,22 +65,34 @@ export function useWorkspaceStore() {
     setSaveStatus('saving');
     try {
       await Promise.all(entries.map((n) => saveNoteToDB(n)));
-      setSaveStatus('saved');
+      if (pendingNotesRef.current.size === 0) {
+        setSaveStatus('saved');
+      }
     } catch {
+      for (const n of entries) {
+        if (!pendingNotesRef.current.has(n.id)) {
+          pendingNotesRef.current.set(n.id, n);
+        }
+      }
       setSaveStatus('error');
     }
   }, []);
 
   const scheduleNoteSave = useCallback(
-    (note: NoteItem) => {
+    (note: NoteItem, immediate = false) => {
       pendingNotesRef.current.set(note.id, note);
       setSaveStatus('saving');
       if (flushTimerRef.current !== null) {
         window.clearTimeout(flushTimerRef.current);
+        flushTimerRef.current = null;
+      }
+      if (immediate) {
+        void flushPendingSaves();
+        return;
       }
       flushTimerRef.current = window.setTimeout(() => {
         void flushPendingSaves();
-      }, 280);
+      }, 150);
     },
     [flushPendingSaves],
   );
@@ -83,6 +102,7 @@ export function useWorkspaceStore() {
     loadWorkspaceFromDB()
       .then((snap) => {
         if (!active) return;
+        notesRef.current = snap.notes;
         setNotes(snap.notes);
         setFolders(snap.folders);
         setLastOpenedId(snap.lastOpenedId);
@@ -104,19 +124,28 @@ export function useWorkspaceStore() {
     document.documentElement.classList.toggle('dark', darkMode);
   }, [darkMode]);
 
-  // Recovery flush when tab hides or unloads
+  // Recovery flush when tab hides, closes, or Android app backgrounds
   useEffect(() => {
     const onVisibility = () => {
       if (document.visibilityState === 'hidden') void flushPendingSaves();
+    };
+    const onPageHide = () => {
+      void flushPendingSaves();
     };
     const onBeforeUnload = () => {
       void flushPendingSaves();
     };
     document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('pagehide', onPageHide);
     window.addEventListener('beforeunload', onBeforeUnload);
+    const unsubPause = registerAndroidAppPause(() => {
+      void flushPendingSaves();
+    });
     return () => {
       document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('pagehide', onPageHide);
       window.removeEventListener('beforeunload', onBeforeUnload);
+      unsubPause();
       void flushPendingSaves();
     };
   }, [flushPendingSaves]);
@@ -143,7 +172,7 @@ export function useWorkspaceStore() {
         mode: modeLabel,
         updated: formatTimeNow(),
         updatedAt: now,
-        excerpt: 'Start typing or pick up the stylus to sketch your ideas.',
+        excerpt: '',
         folderId: opts?.folderId,
         tags: [],
         favorite: false,
@@ -151,6 +180,8 @@ export function useWorkspaceStore() {
         pageTemplate: 'blank',
         scrollDirection: 'vertical',
         pageBackground: 'transparent',
+        pageSize: 'auto',
+        pageOrientation: 'vertical',
         adjustDarkMode: false,
         defaultEditorMode: defaultMode,
         fingerDrawing: stylusSettings.fingerDrawing,
@@ -171,24 +202,24 @@ export function useWorkspaceStore() {
             attachments: [],
             stickyNotes: [],
             textBoxes: [],
-            html: `<h1>${title}</h1><p>Start typing here, or switch to Stylus Mode above to annotate freely.</p>`,
+            html: '',
             strokes: [],
           },
         ],
       };
 
-      setNotes((prev) => [newNote, ...prev]);
+      commitNotesState([newNote, ...notesRef.current]);
       setLastOpenedId(newNote.id);
       void saveNoteToDB(newNote);
       void saveMetaToDB('lastOpenedId', newNote.id);
       return newNote;
     },
-    [stylusSettings.fingerDrawing],
+    [commitNotesState, stylusSettings.fingerDrawing],
   );
 
   const duplicateNote = useCallback(
     (noteId: string): NoteItem | null => {
-      const source = notes.find((n) => n.id === noteId);
+      const source = notesRef.current.find((n) => n.id === noteId);
       if (!source) return null;
       const id = `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
       const copy: NoteItem = {
@@ -199,29 +230,47 @@ export function useWorkspaceStore() {
         updated: formatTimeNow(),
         updatedAt: Date.now(),
       };
-      setNotes((prev) => [copy, ...prev]);
+      commitNotesState([copy, ...notesRef.current]);
       void saveNoteToDB(copy);
       return copy;
     },
-    [notes],
+    [commitNotesState],
+  );
+
+  const registerNote = useCallback(
+    (newNote: NoteItem): NoteItem => {
+      const stamped: NoteItem = {
+        ...newNote,
+        updated: formatTimeNow(),
+        updatedAt: Date.now(),
+      };
+      commitNotesState([stamped, ...notesRef.current]);
+      setLastOpenedId(stamped.id);
+      void saveNoteToDB(stamped);
+      void saveMetaToDB('lastOpenedId', stamped.id);
+      return stamped;
+    },
+    [commitNotesState],
   );
 
   const updateNote = useCallback(
-    (noteId: string, updater: (note: NoteItem) => NoteItem) => {
-      setNotes((prev) =>
-        prev.map((n) => {
-          if (n.id !== noteId) return n;
-          const next: NoteItem = {
-            ...updater(n),
-            updated: formatTimeNow(),
-            updatedAt: Date.now(),
-          };
-          scheduleNoteSave(next);
-          return next;
-        }),
-      );
+    (noteId: string, updater: (note: NoteItem) => NoteItem, options?: { immediate?: boolean }) => {
+      let updatedNote: NoteItem | null = null;
+      const nextList = notesRef.current.map((n) => {
+        if (n.id !== noteId) return n;
+        const next: NoteItem = {
+          ...updater(n),
+          updated: formatTimeNow(),
+          updatedAt: Date.now(),
+        };
+        updatedNote = next;
+        return next;
+      });
+      if (!updatedNote) return;
+      commitNotesState(nextList);
+      scheduleNoteSave(updatedNote, options?.immediate ?? false);
     },
-    [scheduleNoteSave],
+    [commitNotesState, scheduleNoteSave],
   );
 
   const markOpened = useCallback((noteId: string) => {
@@ -229,19 +278,20 @@ export function useWorkspaceStore() {
     void saveMetaToDB('lastOpenedId', noteId);
   }, []);
 
-  const deleteNote = useCallback((noteId: string) => {
-    pendingNotesRef.current.delete(noteId);
-    setNotes((prev) => {
-      const remaining = prev.filter((n) => n.id !== noteId);
+  const deleteNote = useCallback(
+    (noteId: string) => {
+      pendingNotesRef.current.delete(noteId);
+      const remaining = notesRef.current.filter((n) => n.id !== noteId);
+      commitNotesState(remaining);
       setLastOpenedId((curr) => {
         const nextId = curr === noteId ? (remaining[0]?.id ?? null) : curr;
         void saveMetaToDB('lastOpenedId', nextId);
         return nextId;
       });
-      return remaining;
-    });
-    void deleteNoteFromDB(noteId);
-  }, []);
+      void deleteNoteFromDB(noteId);
+    },
+    [commitNotesState],
+  );
 
   const createFolder = useCallback((name: string, tab: string, body: string): FolderItem => {
     const folder: FolderItem = {
@@ -290,6 +340,7 @@ export function useWorkspaceStore() {
     error,
     saveStatus,
     createNote,
+    registerNote,
     duplicateNote,
     updateNote,
     markOpened,

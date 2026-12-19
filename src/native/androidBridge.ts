@@ -52,3 +52,31 @@ export function registerAndroidBackButton(onBack: () => boolean): () => void {
     }
   };
 }
+
+export function registerAndroidAppPause(onPause: () => void): () => void {
+  if (!Capacitor.isNativePlatform()) return () => {};
+
+  let stateHandle: { remove: () => Promise<void> } | null = null;
+  let pauseHandle: { remove: () => Promise<void> } | null = null;
+  let disposed = false;
+
+  void CapApp.addListener('appStateChange', ({ isActive }) => {
+    if (!isActive) onPause();
+  }).then((listener) => {
+    if (disposed) void listener.remove();
+    else stateHandle = listener;
+  });
+
+  void CapApp.addListener('pause', () => {
+    onPause();
+  }).then((listener) => {
+    if (disposed) void listener.remove();
+    else pauseHandle = listener;
+  });
+
+  return () => {
+    disposed = true;
+    if (stateHandle) void stateHandle.remove();
+    if (pauseHandle) void pauseHandle.remove();
+  };
+}

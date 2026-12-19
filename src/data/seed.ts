@@ -20,6 +20,8 @@ export const DEFAULT_STYLUS_SETTINGS: StylusSettings = {
   tiltResponse: true,
   hoverPreview: true,
   buttonShortcut: 'eraser',
+  secondaryButtonShortcut: 'lasso',
+  eraserButtonShortcut: 'eraser',
   eraserBehavior: 'stroke',
 };
 

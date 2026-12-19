@@ -5,6 +5,7 @@ import { jsPDF } from 'jspdf';
 import { PAGE_BACKGROUND_STYLES } from '../../data/seed';
 import { getAllAttachmentsForNote } from '../../db/database';
 import { renderSingleStroke } from '../stylus/StrokeRenderer';
+import { getPageLayoutMetrics } from '../../utils/pageGeometry';
 import type { NoteItem, NotePage, PageBackgroundId, PageTemplate, StoredAttachmentRecord } from '../../types';
 
 export type PdfDeliveryOutcome = 'shared' | 'downloaded' | 'saved-documents' | 'canceled';
@@ -279,9 +280,11 @@ export async function renderPageToCanvas(
   page: NotePage,
   attachmentsMap: Map<string, StoredAttachmentRecord>,
 ): Promise<HTMLCanvasElement> {
-  // Base A4-proportioned logical canvas; expand dynamically if strokes/items sit further out
-  let contentW = 960;
-  let contentH = 1280;
+  const layout = getPageLayoutMetrics(note.pageSize, note.pageOrientation);
+  const width = layout.logicalWidth;
+  const height = layout.logicalHeight;
+  let contentW = width;
+  let contentH = height;
 
   for (const s of page.strokes) {
     for (const pt of s.points) {
@@ -298,8 +301,6 @@ export async function renderPageToCanvas(
     if (tb.y + 92 > contentH) contentH = tb.y + 92;
   }
 
-  const width = 960;
-  const height = 1280;
   const fitScale = Math.min(1, width / contentW, height / contentH);
 
   const canvas = document.createElement('canvas');
@@ -313,7 +314,24 @@ export async function renderPageToCanvas(
   ctx.fillStyle = bgMeta.bgHex;
   ctx.fillRect(0, 0, width, height);
 
-  drawTemplateOnCanvas(ctx, width, height, page.template ?? note.pageTemplate, bgMeta.isLight);
+  if (page.pdfPageImageId) {
+    const pdfRec = attachmentsMap.get(page.pdfPageImageId);
+    if (pdfRec) {
+      const pdfImg = await blobToImage(pdfRec.blob);
+      if (pdfImg) {
+        const scale = Math.min(width / pdfImg.naturalWidth, height / pdfImg.naturalHeight);
+        const drawW = pdfImg.naturalWidth * scale;
+        const drawH = pdfImg.naturalHeight * scale;
+        const drawX = (width - drawW) / 2;
+        const drawY = (height - drawH) / 2;
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, width, height);
+        ctx.drawImage(pdfImg, drawX, drawY, drawW, drawH);
+      }
+    }
+  } else {
+    drawTemplateOnCanvas(ctx, width, height, page.template ?? note.pageTemplate, bgMeta.isLight);
+  }
 
   ctx.save();
   if (fitScale < 1) {
@@ -412,9 +430,12 @@ export async function renderPageToCanvas(
     ctx.restore();
   }
 
-  // Render stylus ink strokes
+  // Render stylus ink strokes (tape on top so concealed answers stay covered)
   for (const s of page.strokes) {
-    renderSingleStroke(ctx, s);
+    if (s.tool !== 'tape') renderSingleStroke(ctx, s);
+  }
+  for (const s of page.strokes) {
+    if (s.tool === 'tape') renderSingleStroke(ctx, s);
   }
 
   ctx.restore();
@@ -435,32 +456,54 @@ export async function exportPageAsPng(note: NoteItem, pageIndex: number): Promis
   });
 }
 
-async function buildNotePdf(note: NoteItem): Promise<{ pdf: jsPDF; filename: string }> {
-  const recs = await getAllAttachmentsForNote(note.id);
-  const map = new Map(recs.map((r) => [r.id, r]));
-  const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
-  const pw = pdf.internal.pageSize.getWidth();
-  const ph = pdf.internal.pageSize.getHeight();
-  const pages = note.pages.length > 0 ? note.pages : [];
+async function buildNotesPdf(notes: NoteItem[]): Promise<{ pdf: jsPDF; filename: string; title: string }> {
+  const validNotes = notes.filter((n) => n.pages.length > 0);
+  const firstNote = validNotes[0] ?? notes[0];
+  const firstLayout = getPageLayoutMetrics(firstNote?.pageSize, firstNote?.pageOrientation);
 
-  for (let i = 0; i < pages.length; i++) {
-    if (i > 0) pdf.addPage();
-    const canvas = await renderPageToCanvas(note, pages[i], map);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
-    pdf.addImage(dataUrl, 'JPEG', 0, 0, pw, ph, undefined, 'FAST');
+  const pdf = new jsPDF({
+    orientation: firstLayout.pdfOrientation,
+    unit: 'pt',
+    format: firstLayout.pdfFormat,
+  });
+
+  let isFirstPage = true;
+  for (const note of validNotes) {
+    const recs = await getAllAttachmentsForNote(note.id);
+    const map = new Map(recs.map((r) => [r.id, r]));
+    const layout = getPageLayoutMetrics(note.pageSize, note.pageOrientation);
+
+    for (const page of note.pages) {
+      if (!isFirstPage) {
+        pdf.addPage(layout.pdfFormat, layout.pdfOrientation);
+      }
+      isFirstPage = false;
+      const pw = pdf.internal.pageSize.getWidth();
+      const ph = pdf.internal.pageSize.getHeight();
+      const canvas = await renderPageToCanvas(note, page, map);
+      const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+      pdf.addImage(dataUrl, 'JPEG', 0, 0, pw, ph, undefined, 'FAST');
+    }
   }
 
-  return { pdf, filename: `${safeName(note.title)}.pdf` };
+  if (notes.length === 1 && firstNote) {
+    const title = firstNote.title?.trim() || 'Note';
+    return { pdf, filename: `${safeName(firstNote.title)}.pdf`, title };
+  }
+  const title = `${notes.length} Selected Notes`;
+  return {
+    pdf,
+    filename: `note-and-stylus-selected-${notes.length}.pdf`,
+    title,
+  };
 }
 
 async function deliverPdfFile(
   pdf: jsPDF,
-  note: NoteItem,
+  title: string,
   filename: string,
   intent: 'export' | 'share',
 ): Promise<PdfDeliveryOutcome> {
-  const title = note.title?.trim() || 'Note';
-
   if (Capacitor.isNativePlatform()) {
     const base64 = extractBase64Payload(pdf.output('datauristring'));
     await Filesystem.writeFile({
@@ -486,7 +529,6 @@ async function deliverPdfFile(
       if (isCanceledError(err)) {
         return 'canceled';
       }
-      // Fallback: write directly to Documents so user still gets a real PDF file
       await Filesystem.writeFile({
         path: `NoteAndStylus/${filename}`,
         data: base64,
@@ -511,7 +553,6 @@ async function deliverPdfFile(
         if (isCanceledError(err) || (err instanceof DOMException && err.name === 'AbortError')) {
           return 'canceled';
         }
-        // Fall through to direct download
       }
     }
   }
@@ -521,11 +562,21 @@ async function deliverPdfFile(
 }
 
 export async function exportNoteAsPdf(note: NoteItem): Promise<PdfDeliveryOutcome> {
-  const { pdf, filename } = await buildNotePdf(note);
-  return deliverPdfFile(pdf, note, filename, 'export');
+  const { pdf, filename, title } = await buildNotesPdf([note]);
+  return deliverPdfFile(pdf, title, filename, 'export');
 }
 
 export async function shareNoteAsPdf(note: NoteItem): Promise<PdfDeliveryOutcome> {
-  const { pdf, filename } = await buildNotePdf(note);
-  return deliverPdfFile(pdf, note, filename, 'share');
+  const { pdf, filename, title } = await buildNotesPdf([note]);
+  return deliverPdfFile(pdf, title, filename, 'share');
+}
+
+export async function exportNotesAsPdf(notes: NoteItem[]): Promise<PdfDeliveryOutcome> {
+  const { pdf, filename, title } = await buildNotesPdf(notes);
+  return deliverPdfFile(pdf, title, filename, 'export');
+}
+
+export async function shareNotesAsPdf(notes: NoteItem[]): Promise<PdfDeliveryOutcome> {
+  const { pdf, filename, title } = await buildNotesPdf(notes);
+  return deliverPdfFile(pdf, title, filename, 'share');
 }

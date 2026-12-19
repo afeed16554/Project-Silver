@@ -21,6 +21,7 @@ export default function App() {
     error,
     saveStatus,
     createNote,
+    registerNote,
     duplicateNote,
     updateNote,
     markOpened,
@@ -142,23 +143,28 @@ export default function App() {
           folders={folders}
           lastOpenedId={lastOpenedId}
           darkMode={darkMode}
+          stylusFingerDrawing={stylusSettings.fingerDrawing}
           onOpenNote={handleOpenNote}
           onCreateNote={handleCreateNote}
+          onImportPdfNote={(imported) => {
+            const saved = registerNote(imported);
+            setActiveNoteId(saved.id);
+          }}
           onDuplicateNote={(id) => {
             duplicateNote(id);
           }}
           onDeleteNote={deleteNote}
           onRenameNote={(id, title) =>
-            updateNote(id, (prev) => ({ ...prev, title }))
+            updateNote(id, (prev) => ({ ...prev, title }), { immediate: true })
           }
           onMoveNote={(id, folderId) =>
-            updateNote(id, (prev) => ({ ...prev, folderId }))
+            updateNote(id, (prev) => ({ ...prev, folderId }), { immediate: true })
           }
           onToggleFavorite={(id) =>
-            updateNote(id, (prev) => ({ ...prev, favorite: !prev.favorite }))
+            updateNote(id, (prev) => ({ ...prev, favorite: !prev.favorite }), { immediate: true })
           }
           onToggleLock={(id) =>
-            updateNote(id, (prev) => ({ ...prev, locked: !prev.locked }))
+            updateNote(id, (prev) => ({ ...prev, locked: !prev.locked }), { immediate: true })
           }
           onCreateFolder={createFolder}
           onToggleDarkMode={toggleDarkMode}

@@ -31,6 +31,44 @@ jobs:
           distribution: 'temurin'
           java-version: '21'
 
+      - name: Restore persistent debug signing key
+        id: debug-key-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: android-debug-keystore-v1
+
+      - name: Ensure signing keystore exists
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ]; then
+            echo "Using repository release signing keystore from GitHub Secrets."
+            mkdir -p "$RUNNER_TEMP/signing"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/signing/release.keystore"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/signing/release.keystore" >> "$GITHUB_ENV"
+            echo "SIGN_MODE=release" >> "$GITHUB_ENV"
+          else
+            echo "SIGN_MODE=debug" >> "$GITHUB_ENV"
+            mkdir -p "$HOME/.android"
+            if [ ! -f "$HOME/.android/debug.keystore" ]; then
+              echo "Generating persistent debug keystore (will be cached for future updates)..."
+              keytool -genkeypair -v \
+                -keystore "$HOME/.android/debug.keystore" \
+                -storepass android \
+                -alias androiddebugkey \
+                -keypass android \
+                -keyalg RSA \
+                -keysize 2048 \
+                -validity 10000 \
+                -dname "CN=Android Debug,O=Android,C=US"
+            else
+              echo "Reusing cached debug keystore so APK installs cleanly as an update."
+            fi
+          fi
+
       - name: Configure pre-installed Android SDK
         shell: bash
         run: |
@@ -84,15 +122,31 @@ jobs:
           test -f android/gradle/wrapper/gradle-wrapper.jar || { echo "::error::android/gradle/wrapper/gradle-wrapper.jar is missing"; exit 1; }
           chmod +x android/gradlew
 
-      - name: Build Debug APK
+      - name: Build APK
         working-directory: android
-        run: ./gradlew assembleDebug --no-daemon --stacktrace
+        env:
+          ANDROID_VERSION_CODE: ${{ github.run_number }}
+          ANDROID_VERSION_NAME: 1.0.${{ github.run_number }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ "${SIGN_MODE:-debug}" = "release" ]; then
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          else
+            ./gradlew assembleDebug --no-daemon --stacktrace
+          fi
 
       - name: Prepare APK file
         shell: bash
         run: |
           set -euo pipefail
-          APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ "${SIGN_MODE:-debug}" = "release" ]; then
+            APK_SRC="android/app/build/outputs/apk/release/app-release.apk"
+          else
+            APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+          fi
           if [ ! -s "$APK_SRC" ]; then
             echo "::error::Built APK not found or empty at $APK_SRC"
             exit 1
@@ -118,6 +172,7 @@ jobs:
           set -euo pipefail
           SHORT_SHA="$(printf '%s' "$GITHUB_SHA" | cut -c1-7)"
           BUILD_DATE="$(date -u '+%Y-%m-%d %H:%M UTC')"
+          BUILD_NUM="${GITHUB_RUN_NUMBER:-1}"
 
           if [ "${GITHUB_REF_TYPE:-branch}" = "tag" ]; then
             TAG="$GITHUB_REF_NAME"
@@ -125,14 +180,21 @@ jobs:
             ASSET_NAME="NoteAndStylus-${GITHUB_REF_NAME}.apk"
           else
             TAG="latest"
-            TITLE="Note & Stylus — Latest Android Build"
+            TITLE="Note & Stylus — Latest Android Build (#${BUILD_NUM})"
             ASSET_NAME="NoteAndStylus.apk"
           fi
 
           if [ "$ASSET_NAME" != "NoteAndStylus.apk" ]; then
             cp NoteAndStylus.apk "$ASSET_NAME"
           fi
-          NOTES="$(printf 'Direct Android APK download (no unzip needed).\n\n1. Tap **%s** below to download.\n2. Open the downloaded file on your Android tablet.\n3. Allow *Install unknown apps* if prompted, then tap **Install**.\n\n- **Commit:** `%s`\n- **Built:** %s\n- **Note:** Debug-signed build for testing and sideloading.\n' "$ASSET_NAME" "$SHORT_SHA" "$BUILD_DATE")"
+
+          if [ "${SIGN_MODE:-debug}" = "release" ]; then
+            SIGN_NOTE="Release-signed build (persistent keystore — installs cleanly as an update)."
+          else
+            SIGN_NOTE="Debug-signed build with persistent cached keystore (versionCode ${BUILD_NUM}). If updating from an older build before caching was enabled, uninstall once first — future builds will update in place."
+          fi
+
+          NOTES="$(printf 'Direct Android APK download (no unzip needed).\n\n1. Tap **%s** below to download.\n2. Open the downloaded file on your Android tablet.\n3. Allow *Install unknown apps* if prompted, then tap **Install / Update**.\n\n- **Version:** `1.0.%s` (code `%s`)\n- **Commit:** `%s`\n- **Built:** %s\n- **Signing:** %s\n' "$ASSET_NAME" "$BUILD_NUM" "$BUILD_NUM" "$SHORT_SHA" "$BUILD_DATE" "$SIGN_NOTE")"
 
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Updating existing release '$TAG'..."

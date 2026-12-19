@@ -61,6 +61,9 @@ function normalizeNote(raw: NoteItem): NoteItem {
   return {
     ...raw,
     tags: Array.isArray(raw.tags) ? raw.tags : [],
+    pageSize: raw.pageSize ?? 'auto',
+    pageOrientation: raw.pageOrientation ?? 'vertical',
+    editorPrefs: raw.editorPrefs ? { ...raw.editorPrefs } : undefined,
     pages: (raw.pages ?? []).map((p) => ({
       ...p,
       strokes: Array.isArray(p.strokes) ? p.strokes : [],

@@ -4,9 +4,11 @@ import type {
   NormalizedInputPoint,
   StylusSettings,
 } from '../../types';
+import { mapClientPointToLogicalCanvas } from '../../utils/pageGeometry';
 import { DeviceCapabilityDetector } from './DeviceCapabilityDetector';
 import { PalmRejectionManager, type PalmRejectionDecision } from './PalmRejectionManager';
 import { PressureProcessor } from './PressureProcessor';
+import { detectStylusButton } from './stylusButtons';
 import { TiltProcessor } from './TiltProcessor';
 
 function mapPointerType(raw: string): InputSourceKind {
@@ -38,6 +40,7 @@ export class StylusInputManager {
     bounds: DOMRect,
     settings: StylusSettings,
     useCoalesced = false,
+    logicalSize?: { width: number; height: number },
   ): StylusInputEventBundle {
     const pointerType = mapPointerType(e.pointerType);
     const profile = this.capabilities.observe(e, phase);
@@ -74,15 +77,15 @@ export class StylusInputManager {
         settings.pressureCurve,
       );
       const tInfo = this.tilt.process(ev.tiltX, ev.tiltY, ev.twist ?? 0, settings.tiltResponse);
-      const isEraserButton = (ev.buttons & 32) === 32 || ev.button === 5;
-      const isBarrelButton = (ev.buttons & 2) === 2 || ev.button === 2;
+      const btn = detectStylusButton(ev.buttons, ev.button);
       const isHover = phase === 'hover' || (ev.buttons === 0 && phase === 'move' && pointerType === 'pen');
+      const mapped = mapClientPointToLogicalCanvas(ev.clientX, ev.clientY, bounds, logicalSize);
 
       return {
         pointerId: ev.pointerId,
         pointerType,
-        x: ev.clientX - bounds.left,
-        y: ev.clientY - bounds.top,
+        x: mapped.x,
+        y: mapped.y,
         rawPressure: pInfo.raw,
         pressure: pInfo.value,
         pressureAvailable: pInfo.available,
@@ -94,8 +97,10 @@ export class StylusInputManager {
         width: ev.width ?? 1,
         height: ev.height ?? 1,
         buttons: ev.buttons,
-        isEraserButton,
-        isBarrelButton,
+        isEraserButton: btn.isEraser,
+        isBarrelButton: btn.isPrimary,
+        isSecondaryButton: btn.isSecondary,
+        activeButtonId: btn.buttonId,
         isHover,
         timestamp: ev.timeStamp || Date.now(),
         phase,

@@ -1,9 +1,12 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Bookmark,
+  Check,
+  CheckCheck,
   ChevronDown,
   Copy,
+  Download,
   FileText,
   Folder,
   FolderInput,
@@ -23,6 +26,7 @@ import {
   Rows3,
   Search,
   Settings,
+  Share2,
   SquarePen,
   Star,
   Sun,
@@ -31,17 +35,28 @@ import {
   User,
   X,
 } from 'lucide-react';
+import {
+  exportNotesAsPdf,
+  shareNotesAsPdf,
+  type PdfDeliveryOutcome,
+} from '../engine/export/exportManager';
+import { importPdfFileAsPages } from '../engine/import/pdfImporter';
 import type { FolderItem, LibraryCategory, NoteItem, ViewMode } from '../types';
+import { pruneMissingSelectedIds, toggleSelectedNoteId } from '../utils/pageGeometry';
 import { AmbientBackdrop } from './AmbientBackdrop';
+import { DismissBackdrop } from './DismissBackdrop';
 import { NoteThumbnail } from './NoteThumbnail';
+import { PdfImportIcon } from './ToolIcons';
 
 interface LibraryWorkspaceProps {
   notes: NoteItem[];
   folders: FolderItem[];
   lastOpenedId: string | null;
   darkMode: boolean;
+  stylusFingerDrawing: boolean;
   onOpenNote: (noteId: string) => void;
   onCreateNote: (type: 'document' | 'notes', mode: 'stylus' | 'typing', folderId?: string) => void;
+  onImportPdfNote: (note: NoteItem) => void;
   onDuplicateNote: (noteId: string) => void;
   onDeleteNote: (noteId: string) => void;
   onRenameNote: (noteId: string, title: string) => void;
@@ -69,8 +84,10 @@ export function LibraryWorkspace({
   folders,
   lastOpenedId,
   darkMode,
+  stylusFingerDrawing,
   onOpenNote,
   onCreateNote,
+  onImportPdfNote,
   onDuplicateNote,
   onDeleteNote,
   onRenameNote,
@@ -83,7 +100,7 @@ export function LibraryWorkspace({
   onOpenStylusSettings,
   onToast,
 }: LibraryWorkspaceProps) {
-  const [activeCategory, setActiveCategory] = useState<LibraryCategory>('document');
+  const [activeCategory, setActiveCategory] = useState<LibraryCategory>('all');
   const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
   const [isExpanded, setIsExpanded] = useState(false);
   const [foldersSublistOpen, setFoldersSublistOpen] = useState(false);
@@ -100,7 +117,47 @@ export function LibraryWorkspace({
   const [contextNoteId, setContextNoteId] = useState<string | null>(null);
   const [renameTarget, setRenameTarget] = useState<NoteItem | null>(null);
   const [renameValue, setRenameValue] = useState('');
-  const [moveTarget, setMoveTarget] = useState<NoteItem | null>(null);
+  const [moveTargets, setMoveTargets] = useState<NoteItem[] | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [importingPdf, setImportingPdf] = useState(false);
+
+  const pdfInputRef = useRef<HTMLInputElement | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressOriginRef = useRef<{ id: string; x: number; y: number } | null>(null);
+  const suppressClickIdRef = useRef<string | null>(null);
+
+  const isSelectionMode = selectedIds.length > 0;
+  const selectedNotes = useMemo(() => {
+    if (selectedIds.length === 0) return [];
+    const idSet = new Set(selectedIds);
+    return notes.filter((n) => idSet.has(n.id));
+  }, [notes, selectedIds]);
+
+  useEffect(() => {
+    setSelectedIds((prev) => pruneMissingSelectedIds(prev, notes));
+  }, [notes]);
+
+  const cancelLongPress = useCallback(() => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressOriginRef.current = null;
+  }, []);
+
+  useEffect(() => () => cancelLongPress(), [cancelLongPress]);
+
+  useEffect(() => {
+    if (!isSelectionMode) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSelectedIds([]);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [isSelectionMode]);
 
   const docCount = useMemo(() => notes.filter((n) => n.type === 'document').length, [notes]);
   const noteCount = useMemo(() => notes.filter((n) => n.type === 'notes').length, [notes]);
@@ -160,9 +217,45 @@ export function LibraryWorkspace({
     setActiveFolderId(null);
     setMoreMenuOpen(false);
     setContextNoteId(null);
+    setSelectedIds([]);
+  }
+
+  function startCardLongPress(noteId: string, e: React.PointerEvent<HTMLButtonElement>) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    cancelLongPress();
+    longPressOriginRef.current = { id: noteId, x: e.clientX, y: e.clientY };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      longPressOriginRef.current = null;
+      suppressClickIdRef.current = noteId;
+      setContextNoteId(null);
+      setMoreMenuOpen(false);
+      setSelectedIds((prev) => (prev.includes(noteId) ? prev : [...prev, noteId]));
+      try {
+        navigator.vibrate?.(16);
+      } catch {
+        // Ignore if vibration is unavailable
+      }
+    }, 420);
+  }
+
+  function moveCardLongPress(e: React.PointerEvent<HTMLButtonElement>) {
+    const origin = longPressOriginRef.current;
+    if (!origin) return;
+    if (Math.hypot(e.clientX - origin.x, e.clientY - origin.y) > 8) {
+      cancelLongPress();
+    }
   }
 
   function handleCardClick(item: NoteItem) {
+    if (suppressClickIdRef.current === item.id) {
+      suppressClickIdRef.current = null;
+      return;
+    }
+    if (isSelectionMode) {
+      setSelectedIds((prev) => toggleSelectedNoteId(prev, item.id));
+      return;
+    }
     setContextNoteId(null);
     if (item.locked) {
       setUnlockTarget(item);
@@ -171,9 +264,114 @@ export function LibraryWorkspace({
     onOpenNote(item.id);
   }
 
+  const reportPdfOutcome = (outcome: PdfDeliveryOutcome, intent: 'export' | 'share', count: number) => {
+    const unit = count === 1 ? 'PDF' : `${count} notes PDF`;
+    if (outcome === 'shared') {
+      onToast(intent === 'share' ? `${unit} ready to share` : `${unit} exported`);
+    } else if (outcome === 'saved-documents') {
+      onToast(`Saved ${unit} to Documents/NoteAndStylus`);
+    } else if (outcome === 'downloaded') {
+      onToast(`Exported ${unit}`);
+    }
+  };
+
+  async function handleBatchPdf(intent: 'export' | 'share') {
+    if (selectedNotes.length === 0 || batchBusy) return;
+    setBatchBusy(true);
+    try {
+      onToast('Generating PDF...');
+      const outcome =
+        intent === 'share'
+          ? await shareNotesAsPdf(selectedNotes)
+          : await exportNotesAsPdf(selectedNotes);
+      reportPdfOutcome(outcome, intent, selectedNotes.length);
+      if (outcome !== 'canceled') {
+        setSelectedIds([]);
+      }
+    } catch {
+      onToast(intent === 'share' ? 'Failed to share PDF' : 'Failed to export PDF');
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
+  function handleBatchDelete() {
+    if (selectedNotes.length === 0) return;
+    const count = selectedNotes.length;
+    selectedNotes.forEach((n) => onDeleteNote(n.id));
+    setSelectedIds([]);
+    onToast(count === 1 ? `Deleted "${selectedNotes[0].title}"` : `Deleted ${count} notes`);
+  }
+
   function handleQuickAdd() {
     const type = activeCategory === 'notes' ? 'notes' : 'document';
     onCreateNote(type, type === 'notes' ? 'stylus' : 'typing', activeFolderId ?? undefined);
+  }
+
+  function triggerImportPdf() {
+    setMoreMenuOpen(false);
+    pdfInputRef.current?.click();
+  }
+
+  async function handlePdfImportFile(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || importingPdf) return;
+    setImportingPdf(true);
+    const noteId = `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    try {
+      onToast(`Importing "${file.name}"...`);
+      const res = await importPdfFileAsPages(file, noteId, {
+        onProgress: (cur, total) => {
+          if (total > 3 && (cur === 1 || cur % 5 === 0 || cur === total)) {
+            onToast(`Importing PDF (${cur}/${total})...`);
+          }
+        },
+      });
+      const newNote: NoteItem = {
+        id: noteId,
+        type: 'document',
+        group: 'today',
+        preview: 'doc',
+        title: res.title,
+        mode: 'Typing + Stylus',
+        updated: '',
+        updatedAt: Date.now(),
+        excerpt: res.excerpt,
+        folderId: activeFolderId ?? undefined,
+        tags: ['pdf'],
+        favorite: false,
+        locked: false,
+        pageTemplate: 'blank',
+        scrollDirection: 'vertical',
+        pageBackground: 'paper-white',
+        pageSize: res.pageSize,
+        pageOrientation: res.pageOrientation,
+        adjustDarkMode: false,
+        defaultEditorMode: 'stylus',
+        fingerDrawing: stylusFingerDrawing,
+        mathsSolver: false,
+        cover: {
+          enabled: false,
+          category: 'text',
+          palette: 'cobalt',
+          style: 'summary',
+          sticker: 'none',
+        },
+        activePageIndex: 0,
+        pages: res.pages,
+      };
+      onImportPdfNote(newNote);
+      onToast(
+        res.totalPagesInPdf > res.pages.length
+          ? `Imported first ${res.pages.length} of ${res.totalPagesInPdf} PDF pages`
+          : `Imported ${res.pages.length} PDF ${res.pages.length === 1 ? 'page' : 'pages'}`,
+      );
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Unable to read the selected PDF.');
+    } finally {
+      setImportingPdf(false);
+    }
   }
 
   function handleCreateFolderSubmit(e: React.FormEvent) {
@@ -191,8 +389,33 @@ export function LibraryWorkspace({
   const todayNotes = filteredNotes.filter((n) => n.group === 'today');
   const weekNotes = filteredNotes.filter((n) => n.group === 'week');
 
-  const renderCardActions = (item: NoteItem) => (
-    <div className="absolute top-gutter-sm right-gutter-sm z-20" onClick={(e) => e.stopPropagation()}>
+  const renderCardActions = (item: NoteItem) => {
+    const isSelected = selectedIds.includes(item.id);
+    if (isSelectionMode) {
+      return (
+        <button
+          type="button"
+          aria-label={isSelected ? `Deselect ${item.title}` : `Select ${item.title}`}
+          aria-pressed={isSelected}
+          onClick={(e) => {
+            e.stopPropagation();
+            setSelectedIds((prev) => toggleSelectedNoteId(prev, item.id));
+          }}
+          className={`absolute top-gutter-sm right-gutter-sm z-20 w-7 h-7 rounded-full flex items-center justify-center border transition-all shadow-md ${
+            isSelected
+              ? 'bg-ink-blue border-ink-blue text-dark-primary scale-105'
+              : 'bg-dark-surface-container/85 border-dark-primary/35 text-transparent hover:border-dark-primary'
+          }`}
+        >
+          <Check className="w-4 h-4" aria-hidden="true" />
+        </button>
+      );
+    }
+    return (
+    <div
+      className={`absolute top-gutter-sm right-gutter-sm ${contextNoteId === item.id ? 'z-50' : 'z-20'}`}
+      onClick={(e) => e.stopPropagation()}
+    >
       <button
         type="button"
         aria-label={`Options for ${item.title}`}
@@ -204,8 +427,19 @@ export function LibraryWorkspace({
       {contextNoteId === item.id && (
         <div
           role="menu"
-          className="absolute right-0 top-9 w-48 rounded-lg bg-dark-surface-container/95 backdrop-blur-2xl border border-dark-primary/15 p-gutter-xs flex flex-col gap-0.5 shadow-2xl animate-menu-in"
+          className="absolute right-0 top-10 z-50 w-52 rounded-[22px] bg-dark-surface-container/92 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 ring-1 ring-black/25 p-1.5 flex flex-col gap-0.5 shadow-[0_20px_50px_-12px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] animate-menu-in"
         >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setSelectedIds([item.id]);
+              setContextNoteId(null);
+            }}
+            className="w-full px-3 py-2 rounded-xl text-left font-body text-body-md text-dark-primary hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
+          >
+            <CheckCheck className="w-4 h-4 text-ink-blue" aria-hidden="true" /> Select
+          </button>
           <button
             type="button"
             role="menuitem"
@@ -214,9 +448,9 @@ export function LibraryWorkspace({
               setRenameValue(item.title);
               setContextNoteId(null);
             }}
-            className="w-full px-gutter-sm py-gutter-xs rounded-sm text-left font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+            className="w-full px-3 py-2 rounded-xl text-left font-body text-body-md text-dark-primary hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
           >
-            <Type className="w-3.5 h-3.5" aria-hidden="true" /> Rename
+            <Type className="w-4 h-4 text-dark-on-surface-variant" aria-hidden="true" /> Rename
           </button>
           <button
             type="button"
@@ -226,20 +460,20 @@ export function LibraryWorkspace({
               setContextNoteId(null);
               onToast(`Duplicated "${item.title}"`);
             }}
-            className="w-full px-gutter-sm py-gutter-xs rounded-sm text-left font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+            className="w-full px-3 py-2 rounded-xl text-left font-body text-body-md text-dark-primary hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
           >
-            <Copy className="w-3.5 h-3.5" aria-hidden="true" /> Duplicate
+            <Copy className="w-4 h-4 text-dark-on-surface-variant" aria-hidden="true" /> Duplicate
           </button>
           <button
             type="button"
             role="menuitem"
             onClick={() => {
-              setMoveTarget(item);
+              setMoveTargets([item]);
               setContextNoteId(null);
             }}
-            className="w-full px-gutter-sm py-gutter-xs rounded-sm text-left font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+            className="w-full px-3 py-2 rounded-xl text-left font-body text-body-md text-dark-primary hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
           >
-            <FolderInput className="w-3.5 h-3.5" aria-hidden="true" /> Move to folder
+            <FolderInput className="w-4 h-4 text-ink-blue" aria-hidden="true" /> Move to folder
           </button>
           <button
             type="button"
@@ -248,9 +482,9 @@ export function LibraryWorkspace({
               onToggleFavorite(item.id);
               setContextNoteId(null);
             }}
-            className="w-full px-gutter-sm py-gutter-xs rounded-sm text-left font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+            className="w-full px-3 py-2 rounded-xl text-left font-body text-body-md text-dark-primary hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
           >
-            <Star className={`w-3.5 h-3.5 ${item.favorite ? 'text-ink-yellow fill-ink-yellow' : ''}`} aria-hidden="true" />
+            <Star className={`w-4 h-4 ${item.favorite ? 'text-ink-yellow fill-ink-yellow' : 'text-dark-on-surface-variant'}`} aria-hidden="true" />
             {item.favorite ? 'Remove bookmark' : 'Bookmark'}
           </button>
           <button
@@ -260,11 +494,12 @@ export function LibraryWorkspace({
               onToggleLock(item.id);
               setContextNoteId(null);
             }}
-            className="w-full px-gutter-sm py-gutter-xs rounded-sm text-left font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+            className="w-full px-3 py-2 rounded-xl text-left font-body text-body-md text-dark-primary hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
           >
-            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+            <Lock className="w-4 h-4 text-dark-on-surface-variant" aria-hidden="true" />
             {item.locked ? 'Unlock' : 'Lock'}
           </button>
+          <div className="my-0.5 h-px bg-white/10" />
           <button
             type="button"
             role="menuitem"
@@ -273,14 +508,15 @@ export function LibraryWorkspace({
               setContextNoteId(null);
               onToast(`Deleted "${item.title}"`);
             }}
-            className="w-full px-gutter-sm py-gutter-xs rounded-sm text-left font-body text-body-md text-ink-red hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+            className="w-full px-3 py-2 rounded-xl text-left font-body text-body-md text-ink-red hover:bg-ink-red/12 flex items-center gap-2.5 transition-colors"
           >
-            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" /> Delete
+            <Trash2 className="w-4 h-4" aria-hidden="true" /> Delete
           </button>
         </div>
       )}
     </div>
-  );
+    );
+  };
 
   const renderLiveSection = (label: string, items: NoteItem[]) => {
     if (items.length === 0) return null;
@@ -290,32 +526,45 @@ export function LibraryWorkspace({
           {label}
         </h2>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-lg">
-          {items.map((item) => (
-            <div
-              key={item.id}
-              className={`group relative ${contextNoteId === item.id ? 'z-30' : 'z-0'}`}
-            >
-              <button
-                type="button"
-                onClick={() => handleCardClick(item)}
-                className="w-full flex flex-col items-center gap-gutter-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary rounded-lg transition-transform duration-state-change hover:-translate-y-1 active:scale-[0.98]"
+          {items.map((item) => {
+            const isSelected = selectedIds.includes(item.id);
+            return (
+              <div
+                key={item.id}
+                data-note-id={item.id}
+                data-selected={isSelected ? 'true' : 'false'}
+                className="group relative"
               >
-                <NoteThumbnail item={item} />
-                <div className="w-full px-gutter-xs flex flex-col items-center text-center gap-gutter-xs">
-                  <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-primary line-clamp-2 flex items-center gap-1">
-                    {item.favorite && (
-                      <Star className="w-3.5 h-3.5 text-ink-yellow fill-ink-yellow shrink-0" aria-hidden="true" />
-                    )}
-                    <span>{item.title}</span>
-                  </h3>
-                  <span className="font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">
-                    {item.updated}
-                  </span>
-                </div>
-              </button>
-              {renderCardActions(item)}
-            </div>
-          ))}
+                <button
+                  type="button"
+                  onPointerDown={(e) => startCardLongPress(item.id, e)}
+                  onPointerMove={moveCardLongPress}
+                  onPointerUp={cancelLongPress}
+                  onPointerCancel={cancelLongPress}
+                  onPointerLeave={cancelLongPress}
+                  onContextMenu={(e) => e.preventDefault()}
+                  onClick={() => handleCardClick(item)}
+                  className={`w-full flex flex-col items-center gap-gutter-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary rounded-lg transition-transform duration-state-change hover:-translate-y-1 active:scale-[0.98] select-none ${
+                    isSelected ? 'ring-2 ring-ink-blue ring-offset-2 ring-offset-dark-surface bg-ink-blue/5' : ''
+                  }`}
+                >
+                  <NoteThumbnail item={item} />
+                  <div className="w-full px-gutter-xs flex flex-col items-center text-center gap-gutter-xs">
+                    <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-primary line-clamp-2 flex items-center gap-1">
+                      {item.favorite && (
+                        <Star className="w-3.5 h-3.5 text-ink-yellow fill-ink-yellow shrink-0" aria-hidden="true" />
+                      )}
+                      <span>{item.title}</span>
+                    </h3>
+                    <span className="font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                      {item.updated}
+                    </span>
+                  </div>
+                </button>
+                {renderCardActions(item)}
+              </div>
+            );
+          })}
         </div>
       </div>
     );
@@ -323,13 +572,25 @@ export function LibraryWorkspace({
 
   return (
     <div
-      onClick={() => {
-        if (contextNoteId) setContextNoteId(null);
-        if (moreMenuOpen) setMoreMenuOpen(false);
-      }}
       className="h-[100dvh] w-full bg-gradient-to-br from-light-surface-container-low via-light-surface to-light-surface-container dark:from-dark-surface-container-lowest dark:via-dark-surface dark:to-dark-surface-container-low p-gutter-md sm:p-gutter-lg flex gap-gutter-md sm:gap-gutter-lg relative overflow-hidden text-light-on-surface dark:text-dark-on-surface animate-fade-up"
     >
+      <input
+        ref={pdfInputRef}
+        type="file"
+        accept="application/pdf,.pdf"
+        className="hidden"
+        onChange={(e) => void handlePdfImportFile(e)}
+      />
       <AmbientBackdrop variant="library" />
+      {(moreMenuOpen || contextNoteId !== null) && (
+        <DismissBackdrop
+          className="fixed inset-0 z-40"
+          onDismiss={() => {
+            setContextNoteId(null);
+            setMoreMenuOpen(false);
+          }}
+        />
+      )}
 
       {/* Pinned Floating Left Sidebar (always fills viewport height; scrolls independently from notes) */}
       <aside
@@ -510,10 +771,10 @@ export function LibraryWorkspace({
       </aside>
 
       {/* Main Library Canvas (scrolls independently from sidebar) */}
-      <main className="relative z-10 flex-1 min-w-0 h-full min-h-0 overflow-y-auto overscroll-contain flex flex-col gap-gutter-xl pt-gutter-xs pb-24 pr-1">
+      <main className="relative flex-1 min-w-0 h-full min-h-0 overflow-y-auto overscroll-contain flex flex-col gap-gutter-xl pt-gutter-xs pb-24 pr-1">
         {/* Top Header */}
-        <header className="relative z-40 flex items-center justify-between gap-gutter-md">
-          <div className="flex items-center gap-gutter-md min-w-0">
+        <header className="relative flex flex-wrap items-center justify-between gap-x-gutter-md gap-y-gutter-sm">
+          <div className="flex items-center gap-gutter-sm sm:gap-gutter-md min-w-0 flex-1 basis-52">
             {activeFolder && (
               <button
                 type="button"
@@ -524,7 +785,7 @@ export function LibraryWorkspace({
                 <ArrowLeft className="w-5 h-5" aria-hidden="true" />
               </button>
             )}
-            <h1 className="font-headline text-headline-lg text-light-on-surface dark:text-dark-primary truncate">
+            <h1 className="font-headline text-title-lg sm:text-headline-lg text-light-on-surface dark:text-dark-primary truncate">
               {pageTitle}
             </h1>
             <span className="px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container/80 dark:bg-dark-surface-container/80 backdrop-blur-md text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono text-mono-sm tabular-nums border border-light-outline-variant/60 dark:border-dark-outline-variant/60 shrink-0">
@@ -535,7 +796,7 @@ export function LibraryWorkspace({
           {/* Top-Right Pill Action Bar */}
           <div
             onClick={(e) => e.stopPropagation()}
-            className="relative flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container/85 dark:bg-dark-surface-container/80 backdrop-blur-2xl backdrop-saturate-150 border border-light-outline-variant/40 dark:border-dark-primary/15 shrink-0"
+            className="relative ml-auto flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container/85 dark:bg-dark-surface-container/80 backdrop-blur-2xl backdrop-saturate-150 border border-light-outline-variant/40 dark:border-dark-primary/15 shrink-0"
           >
             <button
               type="button"
@@ -544,6 +805,16 @@ export function LibraryWorkspace({
               className="w-9 h-9 rounded-full flex items-center justify-center text-light-on-surface dark:text-dark-primary hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest transition-colors duration-state-change"
             >
               <Plus className="w-5 h-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={importingPdf}
+              aria-label="Import PDF"
+              title="Import PDF"
+              onClick={triggerImportPdf}
+              className="w-9 h-9 rounded-full flex items-center justify-center text-light-on-surface dark:text-dark-primary hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest transition-colors duration-state-change disabled:opacity-50"
+            >
+              <PdfImportIcon className="w-5 h-5" />
             </button>
             <button
               type="button"
@@ -584,7 +855,7 @@ export function LibraryWorkspace({
               <div
                 role="menu"
                 aria-label="Library options"
-                className="absolute right-0 top-12 w-56 rounded-xl bg-dark-surface-container/95 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 p-gutter-sm flex flex-col gap-gutter-xs shadow-2xl z-50 animate-menu-in"
+                className="absolute right-0 top-12 w-60 rounded-[22px] bg-dark-surface-container/92 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 ring-1 ring-black/25 p-2 flex flex-col gap-0.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] z-50 animate-menu-in"
               >
                 <button
                   type="button"
@@ -595,9 +866,22 @@ export function LibraryWorkspace({
                     setMoreMenuOpen(false);
                     onToast(`Sorted by ${nextSort === 'recent' ? 'last modified' : 'title'}`);
                   }}
-                  className="w-full text-left px-gutter-md py-gutter-sm rounded-sm font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest"
+                  className="w-full text-left px-3 py-2.5 rounded-xl font-body text-body-md text-dark-primary hover:bg-white/[0.08] flex items-center justify-between transition-colors"
                 >
-                  Sort: {sortBy === 'recent' ? 'Recent' : 'Title'}
+                  <span>Sort order</span>
+                  <span className="font-mono text-[11px] px-2 py-0.5 rounded-full bg-white/[0.08] text-dark-on-surface-variant">
+                    {sortBy === 'recent' ? 'Recent' : 'Title'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  disabled={importingPdf}
+                  onClick={triggerImportPdf}
+                  className="w-full text-left px-3 py-2.5 rounded-xl font-body text-body-md text-dark-primary hover:bg-white/[0.08] flex items-center gap-2.5 disabled:opacity-50 transition-colors"
+                >
+                  <PdfImportIcon className="w-4 h-4 text-ink-blue" />
+                  <span>Import PDF</span>
                 </button>
                 <button
                   type="button"
@@ -606,11 +890,12 @@ export function LibraryWorkspace({
                     setMoreMenuOpen(false);
                     setNewFolderOpen(true);
                   }}
-                  className="w-full text-left px-gutter-md py-gutter-sm rounded-sm font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+                  className="w-full text-left px-3 py-2.5 rounded-xl font-body text-body-md text-dark-primary hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
                 >
-                  <FolderPlus className="w-4 h-4" aria-hidden="true" />
+                  <FolderPlus className="w-4 h-4 text-ink-yellow" aria-hidden="true" />
                   <span>New folder</span>
                 </button>
+                <div className="my-0.5 h-px bg-white/10" />
                 <button
                   type="button"
                   role="menuitem"
@@ -618,9 +903,9 @@ export function LibraryWorkspace({
                     setMoreMenuOpen(false);
                     onOpenStylusSettings('diagnostics');
                   }}
-                  className="w-full text-left px-gutter-md py-gutter-sm rounded-sm font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+                  className="w-full text-left px-3 py-2.5 rounded-xl font-body text-body-md text-dark-primary hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
                 >
-                  <PenTool className="w-4 h-4" aria-hidden="true" />
+                  <PenTool className="w-4 h-4 text-dark-on-surface-variant" aria-hidden="true" />
                   <span>Stylus diagnostics</span>
                 </button>
                 <button
@@ -630,9 +915,9 @@ export function LibraryWorkspace({
                     setMoreMenuOpen(false);
                     setSettingsOpen(true);
                   }}
-                  className="w-full text-left px-gutter-md py-gutter-sm rounded-sm font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+                  className="w-full text-left px-3 py-2.5 rounded-xl font-body text-body-md text-dark-primary hover:bg-white/[0.08] flex items-center gap-2.5 transition-colors"
                 >
-                  <Settings className="w-4 h-4" aria-hidden="true" />
+                  <Settings className="w-4 h-4 text-dark-on-surface-variant" aria-hidden="true" />
                   <span>Workspace settings</span>
                 </button>
               </div>
@@ -730,13 +1015,24 @@ export function LibraryWorkspace({
                   ? 'Try clearing your search filter or start a fresh note.'
                   : 'Create a new note or document to populate this view.'}
               </p>
-              <button
-                type="button"
-                onClick={handleQuickAdd}
-                className="px-gutter-lg py-gutter-sm rounded-full bg-dark-surface-container-highest text-dark-primary hover:bg-dark-surface-variant transition-colors duration-state-change font-label text-label-md"
-              >
-                Create note
-              </button>
+              <div className="flex flex-wrap items-center justify-center gap-gutter-sm">
+                <button
+                  type="button"
+                  onClick={handleQuickAdd}
+                  className="px-gutter-lg py-gutter-sm rounded-full bg-dark-surface-container-highest text-dark-primary hover:bg-dark-surface-variant transition-colors duration-state-change font-label text-label-md"
+                >
+                  Create note
+                </button>
+                <button
+                  type="button"
+                  disabled={importingPdf}
+                  onClick={triggerImportPdf}
+                  className="px-gutter-lg py-gutter-sm rounded-full border border-dark-outline-variant/60 bg-dark-surface-container/80 text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change font-label text-label-md inline-flex items-center gap-gutter-xs disabled:opacity-50"
+                >
+                  <PdfImportIcon className="w-4 h-4" />
+                  <span>Import PDF</span>
+                </button>
+              </div>
             </div>
           ) : isLiveView === 'live' ? (
             <div className="flex flex-col gap-gutter-xl">
@@ -748,15 +1044,26 @@ export function LibraryWorkspace({
               {filteredNotes.map((item) => {
                 const isMixed = item.mode.includes('+');
                 const ModeIcon = item.mode === 'Stylus' ? PenTool : isMixed ? PenLine : Keyboard;
+                const isSelected = selectedIds.includes(item.id);
                 return (
                   <div
                     key={item.id}
-                    className={`group relative h-full ${contextNoteId === item.id ? 'z-30' : 'z-0'}`}
+                    data-note-id={item.id}
+                    data-selected={isSelected ? 'true' : 'false'}
+                    className="group relative h-full"
                   >
                     <button
                       type="button"
+                      onPointerDown={(e) => startCardLongPress(item.id, e)}
+                      onPointerMove={moveCardLongPress}
+                      onPointerUp={cancelLongPress}
+                      onPointerCancel={cancelLongPress}
+                      onPointerLeave={cancelLongPress}
+                      onContextMenu={(e) => e.preventDefault()}
                       onClick={() => handleCardClick(item)}
-                      className="w-full h-full text-left p-gutter-lg rounded-lg bg-light-surface-container/85 dark:bg-dark-surface-container/75 backdrop-blur-xl border border-light-outline-variant/50 dark:border-dark-outline-variant/60 hover:bg-dark-surface-container-high/85 hover:text-dark-primary hover:-translate-y-0.5 active:scale-[0.985] transition-all duration-state-change flex flex-col justify-between gap-gutter-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary"
+                      className={`w-full h-full text-left p-gutter-lg rounded-lg bg-light-surface-container/85 dark:bg-dark-surface-container/75 backdrop-blur-xl border border-light-outline-variant/50 dark:border-dark-outline-variant/60 hover:bg-dark-surface-container-high/85 hover:text-dark-primary hover:-translate-y-0.5 active:scale-[0.985] transition-all duration-state-change flex flex-col justify-between gap-gutter-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary select-none ${
+                        isSelected ? 'ring-2 ring-ink-blue border-ink-blue/70' : ''
+                      }`}
                     >
                       <div className="flex flex-col gap-gutter-sm w-full pr-6">
                         <header className="flex items-start justify-between gap-gutter-sm">
@@ -775,7 +1082,10 @@ export function LibraryWorkspace({
                           </span>
                         </header>
                         <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
-                          {item.excerpt}
+                          {item.excerpt ||
+                            (item.pages.some((p) => p.strokes.length > 0 || p.pdfPageImageId || p.attachments.length > 0)
+                              ? `${item.pages.reduce((s, p) => s + p.strokes.length, 0)} strokes · ${item.pages.length} ${item.pages.length === 1 ? 'page' : 'pages'}`
+                              : 'Blank page')}
                         </p>
                       </div>
                       <footer className="w-full flex items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-dark-outline-variant/60">
@@ -796,18 +1106,100 @@ export function LibraryWorkspace({
         </section>
       </main>
 
-      {/* Bottom-Right Floating Pill FAB: Start */}
-      <div className="fixed bottom-gutter-lg right-gutter-lg z-20">
-        <button
-          type="button"
-          onClick={() => onCreateNote('notes', 'stylus', activeFolderId ?? undefined)}
-          className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-full bg-dark-surface-container-high/85 backdrop-blur-xl text-dark-primary border border-dark-outline-variant/60 hover:bg-dark-surface-container-highest active:scale-95 transition-all duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary shadow-xl"
+      {/* Bottom-Right Floating Pill FAB: Start (hidden during multi-select mode) */}
+      {!isSelectionMode && (
+        <div className="fixed bottom-gutter-lg right-gutter-lg z-20">
+          <button
+            type="button"
+            onClick={() => onCreateNote('notes', 'stylus', activeFolderId ?? undefined)}
+            className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-full bg-dark-surface-container-high/85 backdrop-blur-xl text-dark-primary border border-dark-outline-variant/60 hover:bg-dark-surface-container-highest active:scale-95 transition-all duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary shadow-xl"
+          >
+            <SquarePen className="w-5 h-5" aria-hidden="true" />
+            <span className="h-4 w-px bg-dark-outline-variant" aria-hidden="true" />
+            <span className="font-label text-label-lg">Start</span>
+          </button>
+        </div>
+      )}
+
+      {/* Floating Selection Action Bar (Press & Hold Multi-Select) */}
+      {isSelectionMode && (
+        <div
+          role="toolbar"
+          aria-label="Selected notes actions"
+          className="fixed bottom-gutter-lg left-1/2 -translate-x-1/2 z-40 max-w-[96vw] overflow-x-auto no-scrollbar rounded-full bg-dark-surface-container/92 backdrop-blur-3xl backdrop-saturate-150 border border-white/15 ring-1 ring-black/25 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.14)] px-2 sm:px-gutter-md py-1.5 sm:py-gutter-xs flex items-center gap-0.5 sm:gap-gutter-sm animate-menu-in"
         >
-          <SquarePen className="w-5 h-5" aria-hidden="true" />
-          <span className="h-4 w-px bg-dark-outline-variant" aria-hidden="true" />
-          <span className="font-label text-label-lg">Start</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            aria-label="Clear selection"
+            onClick={() => setSelectedIds([])}
+            className="w-7 h-7 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-primary hover:bg-dark-surface-container-highest shrink-0"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <span className="font-mono text-mono-sm tabular-nums text-dark-primary whitespace-nowrap px-0.5 sm:px-1 shrink-0">
+            {selectedNotes.length}
+            <span className="hidden sm:inline"> selected</span>
+          </span>
+          <button
+            type="button"
+            aria-label={
+              selectedNotes.length === filteredNotes.length && filteredNotes.length > 0
+                ? 'Deselect all notes'
+                : 'Select all notes'
+            }
+            onClick={() => {
+              if (selectedNotes.length === filteredNotes.length) {
+                setSelectedIds([]);
+              } else {
+                setSelectedIds(filteredNotes.map((n) => n.id));
+              }
+            }}
+            className="w-7 h-7 sm:w-auto sm:px-gutter-sm sm:py-1.5 rounded-full hover:bg-dark-surface-container-highest text-dark-on-surface hover:text-dark-primary flex items-center justify-center sm:gap-1 font-label text-label-md whitespace-nowrap shrink-0 transition-colors"
+          >
+            <CheckCheck className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+            <span className="hidden sm:inline">All</span>
+          </button>
+          <span className="h-4 sm:h-5 w-px bg-dark-outline-variant/70 mx-0.5 shrink-0" aria-hidden="true" />
+          <button
+            type="button"
+            aria-label="Move selected notes to folder"
+            onClick={() => setMoveTargets(selectedNotes)}
+            className="px-1.5 sm:px-gutter-sm py-1.5 rounded-full hover:bg-dark-surface-container-highest text-dark-primary flex items-center gap-1 sm:gap-1.5 font-label text-[11px] sm:text-label-md whitespace-nowrap shrink-0 transition-colors"
+          >
+            <FolderInput className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-ink-blue" aria-hidden="true" />
+            <span>Move</span>
+          </button>
+          <button
+            type="button"
+            disabled={batchBusy}
+            aria-label="Export selected notes as PDF"
+            onClick={() => void handleBatchPdf('export')}
+            className="px-1.5 sm:px-gutter-sm py-1.5 rounded-full hover:bg-dark-surface-container-highest text-dark-primary flex items-center gap-1 sm:gap-1.5 font-label text-[11px] sm:text-label-md whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+          >
+            <Download className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-ink-yellow" aria-hidden="true" />
+            <span>Export</span>
+          </button>
+          <button
+            type="button"
+            disabled={batchBusy}
+            aria-label="Share selected notes as PDF"
+            onClick={() => void handleBatchPdf('share')}
+            className="px-1.5 sm:px-gutter-sm py-1.5 rounded-full hover:bg-dark-surface-container-highest text-dark-primary flex items-center gap-1 sm:gap-1.5 font-label text-[11px] sm:text-label-md whitespace-nowrap shrink-0 transition-colors disabled:opacity-50"
+          >
+            <Share2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-dark-primary" aria-hidden="true" />
+            <span>Share</span>
+          </button>
+          <button
+            type="button"
+            aria-label="Delete selected notes"
+            onClick={handleBatchDelete}
+            className="px-1.5 sm:px-gutter-sm py-1.5 rounded-full hover:bg-ink-red/15 text-ink-red flex items-center gap-1 sm:gap-1.5 font-label text-[11px] sm:text-label-md whitespace-nowrap shrink-0 transition-colors"
+          >
+            <Trash2 className="w-3.5 h-3.5 sm:w-4 sm:h-4" aria-hidden="true" />
+            <span>Delete</span>
+          </button>
+        </div>
+      )}
 
       {/* Rename Modal */}
       {renameTarget && (
@@ -857,25 +1249,34 @@ export function LibraryWorkspace({
         </div>
       )}
 
-      {/* Move to Folder Modal */}
-      {moveTarget && (
+      {/* Move to Folder Modal (supports single or multi-selected notes) */}
+      {moveTargets && moveTargets.length > 0 && (
         <div
           role="dialog"
           aria-modal="true"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setMoveTarget(null);
+            if (e.target === e.currentTarget) setMoveTargets(null);
           }}
           className="fixed inset-0 z-50 flex items-center justify-center bg-dark-surface-dim/60 backdrop-blur-sm p-gutter-lg"
         >
           <div className="w-full max-w-sm rounded-xl bg-dark-surface-container/95 backdrop-blur-2xl border border-dark-primary/15 p-gutter-lg flex flex-col gap-gutter-md shadow-2xl">
-            <h2 className="font-headline text-headline-md text-dark-primary">Move to folder</h2>
+            <h2 className="font-headline text-headline-md text-dark-primary">
+              {moveTargets.length === 1
+                ? 'Move to folder'
+                : `Move ${moveTargets.length} notes to folder`}
+            </h2>
             <div className="flex flex-col gap-gutter-xs">
               <button
                 type="button"
                 onClick={() => {
-                  onMoveNote(moveTarget.id, undefined);
-                  onToast('Removed from folder');
-                  setMoveTarget(null);
+                  moveTargets.forEach((n) => onMoveNote(n.id, undefined));
+                  onToast(
+                    moveTargets.length === 1
+                      ? 'Removed from folder'
+                      : `Removed ${moveTargets.length} notes from folder`,
+                  );
+                  setMoveTargets(null);
+                  setSelectedIds([]);
                 }}
                 className="w-full px-gutter-md py-gutter-sm rounded-sm text-left font-body text-body-md text-dark-on-surface-variant hover:bg-dark-surface-container-highest"
               >
@@ -886,9 +1287,14 @@ export function LibraryWorkspace({
                   key={f.id}
                   type="button"
                   onClick={() => {
-                    onMoveNote(moveTarget.id, f.id);
-                    onToast(`Moved to "${f.name}"`);
-                    setMoveTarget(null);
+                    moveTargets.forEach((n) => onMoveNote(n.id, f.id));
+                    onToast(
+                      moveTargets.length === 1
+                        ? `Moved to "${f.name}"`
+                        : `Moved ${moveTargets.length} notes to "${f.name}"`,
+                    );
+                    setMoveTargets(null);
+                    setSelectedIds([]);
                   }}
                   className="w-full px-gutter-md py-gutter-sm rounded-sm text-left font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
                 >

@@ -71,6 +71,15 @@ function normalizeNote(raw: NoteItem): NoteItem {
   };
 }
 
+const DEMO_NOTE_IDS = new Set([
+  'doc-1', 'doc-2', 'doc-3',
+  'note-1', 'note-2', 'note-3', 'note-4', 'note-5', 'note-6', 'note-7',
+]);
+
+const DEMO_FOLDER_IDS = new Set([
+  'me', 'admission', 'pdf-books', 'secret', 'others', 'practice-sheet',
+]);
+
 export async function loadWorkspaceFromDB(): Promise<WorkspaceSnapshot> {
   const db = await getDB();
   const initialized = await db.get('meta', 'initialized');
@@ -84,7 +93,8 @@ export async function loadWorkspaceFromDB(): Promise<WorkspaceSnapshot> {
       await tx.objectStore('notes').put(n);
     }
     await tx.objectStore('meta').put(true, 'initialized');
-    await tx.objectStore('meta').put('doc-1', 'lastOpenedId');
+    await tx.objectStore('meta').put(true, 'demoPurged');
+    await tx.objectStore('meta').put(null, 'lastOpenedId');
     await tx.objectStore('meta').put(true, 'darkMode');
     await tx.objectStore('meta').put(DEFAULT_STYLUS_SETTINGS, 'stylusSettings');
     await tx.objectStore('meta').put(DB_VERSION, 'schemaVersion');
@@ -93,10 +103,28 @@ export async function loadWorkspaceFromDB(): Promise<WorkspaceSnapshot> {
     return {
       notes: INITIAL_NOTES,
       folders: INITIAL_FOLDERS,
-      lastOpenedId: 'doc-1',
+      lastOpenedId: null,
       darkMode: true,
       stylusSettings: DEFAULT_STYLUS_SETTINGS,
     };
+  }
+
+  // One-time cleanup for existing installations that were previously seeded with demo data
+  const demoPurged = await db.get('meta', 'demoPurged');
+  if (!demoPurged) {
+    const tx = db.transaction(['notes', 'folders', 'meta'], 'readwrite');
+    for (const noteId of DEMO_NOTE_IDS) {
+      await tx.objectStore('notes').delete(noteId);
+    }
+    for (const folderId of DEMO_FOLDER_IDS) {
+      await tx.objectStore('folders').delete(folderId);
+    }
+    const prevLast = (await tx.objectStore('meta').get('lastOpenedId')) as string | null | undefined;
+    if (prevLast && DEMO_NOTE_IDS.has(prevLast)) {
+      await tx.objectStore('meta').put(null, 'lastOpenedId');
+    }
+    await tx.objectStore('meta').put(true, 'demoPurged');
+    await tx.done;
   }
 
   const [notes, folders, lastOpenedId, darkMode, stylusSettings] = await Promise.all([
@@ -176,15 +204,16 @@ export async function resetDatabaseToSeed(): Promise<WorkspaceSnapshot> {
     await tx.objectStore('notes').put(n);
   }
   await tx.objectStore('meta').put(true, 'initialized');
-  await tx.objectStore('meta').put('doc-1', 'lastOpenedId');
+  await tx.objectStore('meta').put(true, 'demoPurged');
+  await tx.objectStore('meta').put(null, 'lastOpenedId');
   await tx.objectStore('meta').put(true, 'darkMode');
   await tx.objectStore('meta').put(DEFAULT_STYLUS_SETTINGS, 'stylusSettings');
   await tx.done;
 
   return {
-    notes: INITIAL_NOTES,
-    folders: INITIAL_FOLDERS,
-    lastOpenedId: 'doc-1',
+    notes: [],
+    folders: [],
+    lastOpenedId: null,
     darkMode: true,
     stylusSettings: DEFAULT_STYLUS_SETTINGS,
   };

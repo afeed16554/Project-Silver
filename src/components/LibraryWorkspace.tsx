@@ -479,26 +479,6 @@ export function LibraryWorkspace({
                   </ul>
                 )}
               </li>
-
-              <li>
-                <button
-                  type="button"
-                  onClick={() => onOpenStylusSettings('settings')}
-                  title="Stylus & Input Settings"
-                  className={`rounded-full flex items-center transition-colors duration-state-change ${
-                    isExpanded
-                      ? 'w-full px-gutter-md py-gutter-sm justify-between gap-gutter-sm'
-                      : 'w-10 h-10 mx-auto justify-center'
-                  } text-light-on-surface-variant dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high`}
-                >
-                  <span className="flex items-center gap-gutter-md min-w-0">
-                    <PenTool className="w-5 h-5 shrink-0" aria-hidden="true" />
-                    {isExpanded && (
-                      <span className="font-label text-label-lg whitespace-nowrap">Stylus &amp; Input</span>
-                    )}
-                  </span>
-                </button>
-              </li>
           </ul>
         </nav>
 
@@ -694,37 +674,54 @@ export function LibraryWorkspace({
         {/* Content Grid */}
         <section aria-label="Notes and documents list">
           {activeCategory === 'folders' && !activeFolder ? (
-            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-gutter-lg items-stretch">
-              {folders.map((folder) => {
-                const count = notes.filter((n) => n.folderId === folder.id).length;
-                return (
-                  <button
-                    key={folder.id}
-                    type="button"
-                    onClick={() => setActiveFolderId(folder.id)}
-                    className="group text-left relative rounded-md overflow-hidden aspect-square border border-dark-outline-variant/60 flex flex-col justify-between transition-transform duration-state-change hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary"
-                    style={{ backgroundColor: folder.tab }}
-                  >
-                    {count > 0 ? (
-                      <div className="mx-auto mt-2 w-4/5 h-10 rounded-t-sm bg-dark-primary/95 shadow-sm" />
-                    ) : (
-                      <div className="h-10" />
-                    )}
-                    <div
-                      className="relative z-10 flex-1 w-full p-gutter-md flex flex-col justify-between backdrop-blur-md border-t border-dark-primary/20 rounded-t-sm"
-                      style={{ backgroundColor: folder.body }}
+            folders.length === 0 ? (
+              <div className="rounded-xl bg-dark-surface-container/60 border border-dark-outline-variant/60 p-gutter-xl text-center flex flex-col items-center gap-gutter-md">
+                <p className="font-title text-title-md text-dark-primary">No folders yet</p>
+                <p className="font-body text-body-md text-dark-on-surface-variant">
+                  Create a folder to organize your notes and documents.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setNewFolderOpen(true)}
+                  className="px-gutter-lg py-gutter-sm rounded-full bg-dark-surface-container-highest text-dark-primary hover:bg-dark-surface-variant transition-colors duration-state-change font-label text-label-md inline-flex items-center gap-gutter-sm"
+                >
+                  <FolderPlus className="w-4 h-4" aria-hidden="true" />
+                  <span>New folder</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-gutter-lg items-stretch">
+                {folders.map((folder) => {
+                  const count = notes.filter((n) => n.folderId === folder.id).length;
+                  return (
+                    <button
+                      key={folder.id}
+                      type="button"
+                      onClick={() => setActiveFolderId(folder.id)}
+                      className="group text-left relative rounded-md overflow-hidden aspect-square border border-dark-outline-variant/60 flex flex-col justify-between transition-transform duration-state-change hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary"
+                      style={{ backgroundColor: folder.tab }}
                     >
-                      <span className="font-mono text-mono-sm tabular-nums text-dark-primary/90">
-                        {count}
-                      </span>
-                      <span className="font-label text-label-lg text-dark-primary text-balance leading-tight">
-                        {folder.name}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
+                      {count > 0 ? (
+                        <div className="mx-auto mt-2 w-4/5 h-10 rounded-t-sm bg-dark-primary/95 shadow-sm" />
+                      ) : (
+                        <div className="h-10" />
+                      )}
+                      <div
+                        className="relative z-10 flex-1 w-full p-gutter-md flex flex-col justify-between backdrop-blur-md border-t border-dark-primary/20 rounded-t-sm"
+                        style={{ backgroundColor: folder.body }}
+                      >
+                        <span className="font-mono text-mono-sm tabular-nums text-dark-primary/90">
+                          {count}
+                        </span>
+                        <span className="font-label text-label-lg text-dark-primary text-balance leading-tight">
+                          {folder.name}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )
           ) : filteredNotes.length === 0 ? (
             <div className="rounded-xl bg-dark-surface-container/60 border border-dark-outline-variant/60 p-gutter-xl text-center flex flex-col items-center gap-gutter-md">
               <p className="font-title text-title-md text-dark-primary">No notes found</p>
@@ -1087,12 +1084,12 @@ export function LibraryWorkspace({
                 onClick={() => {
                   onResetWorkspace();
                   setSettingsOpen(false);
-                  onToast('Restored default workspace notes');
+                  onToast('Cleared workspace');
                 }}
                 className="w-full py-gutter-sm rounded-full bg-dark-surface-container-highest text-dark-primary hover:bg-dark-surface-variant transition-colors duration-state-change flex items-center justify-center gap-gutter-sm font-label text-label-md"
               >
                 <RotateCcw className="w-4 h-4" aria-hidden="true" />
-                Reset demo notes
+                Clear all notes &amp; folders
               </button>
             </div>
           </div>

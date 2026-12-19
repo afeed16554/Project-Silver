@@ -5,6 +5,7 @@ import {
   getSelectionBounds,
   pointHitsStroke,
   pointInPolygon,
+  renderSingleStroke,
   StrokeRenderer,
 } from '../engine/stylus/StrokeRenderer';
 import { StylusInputManager } from '../engine/stylus/StylusInputManager';
@@ -65,6 +66,14 @@ interface PageSheetProps {
   onDrawingStateChange: (isDrawing: boolean) => void;
   onToast: (msg: string) => void;
   onRegisterHandle: (pageId: string, handle: PageSheetHandle | null) => void;
+}
+
+function cloneStrokes(strokes: Stroke[]): Stroke[] {
+  return strokes.map((s) => ({ ...s, points: s.points.slice() }));
+}
+
+function isStylusTouch(touch: Touch): boolean {
+  return (touch as Touch & { touchType?: string }).touchType === 'stylus';
 }
 
 function getTemplateStyle(tpl: PageTemplate, isLight: boolean): React.CSSProperties | undefined {
@@ -135,7 +144,8 @@ function PageSheetInner({
   onRegisterHandle,
 }: PageSheetProps) {
   const sheetRef = useRef<HTMLElement | null>(null);
-  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const typingRef = useRef<HTMLDivElement | null>(null);
 
   const inputMgrRef = useRef(new StylusInputManager());
@@ -145,6 +155,11 @@ function PageSheetInner({
   const undoStackRef = useRef<Stroke[][]>([]);
   const redoStackRef = useRef<Stroke[][]>([]);
   const activeStrokeRef = useRef<Stroke | null>(null);
+  const predictedPointsRef = useRef<StrokePoint[]>([]);
+  const smoothedPtRef = useRef<{ x: number; y: number } | null>(null);
+  const cachedBoundsRef = useRef<DOMRect | null>(null);
+  const activePenPointerIdRef = useRef<number | null>(null);
+
   const lassoPathRef = useRef<StrokePoint[]>([]);
   const selectedIdsRef = useRef<Set<string>>(new Set());
   const dragModeRef = useRef<'none' | 'move' | 'resize'>('none');
@@ -152,21 +167,65 @@ function PageSheetInner({
   const hoverPtRef = useRef<NormalizedInputPoint | null>(null);
   const eraserActiveRef = useRef(false);
   const isDrawingRef = useRef(false);
+  const overlayRafRef = useRef<number | null>(null);
 
-  const redrawCanvas = useCallback(() => {
-    const canvas = canvasRef.current;
+  // Smooth finger-scroll state (when touch scrolling over the touch-none stylus canvas)
+  const fingerScrollRef = useRef<{
+    pointerId: number;
+    lastX: number;
+    lastY: number;
+    lastTime: number;
+    vx: number;
+    vy: number;
+    scroller: HTMLElement | null;
+  } | null>(null);
+  const activeTouchPointersRef = useRef<Set<number>>(new Set());
+  const momentumRafRef = useRef<number | null>(null);
+
+  const stopMomentum = useCallback(() => {
+    if (momentumRafRef.current !== null) {
+      window.cancelAnimationFrame(momentumRafRef.current);
+      momentumRafRef.current = null;
+    }
+  }, []);
+
+  const getDpr = () => Math.min(window.devicePixelRatio || 1, 2);
+
+  const redrawCommitted = useCallback(() => {
+    const canvas = committedCanvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = getDpr();
     const cssW = canvas.width / dpr;
     const cssH = canvas.height / dpr;
     ctx.save();
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    rendererRef.current.renderScene(ctx, cssW, cssH, strokesRef.current, {
-      selectedIds: selectedIdsRef.current,
+    rendererRef.current.renderCommitted(ctx, cssW, cssH, strokesRef.current);
+    ctx.restore();
+  }, []);
+
+  const flushOverlayNow = useCallback(() => {
+    overlayRafRef.current = null;
+    const canvas = liveCanvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const dpr = getDpr();
+    const cssW = canvas.width / dpr;
+    const cssH = canvas.height / dpr;
+    const selectedBounds =
+      selectedIdsRef.current.size > 0
+        ? getSelectionBounds(strokesRef.current, selectedIdsRef.current)
+        : null;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    rendererRef.current.renderOverlay(ctx, cssW, cssH, {
+      activeStroke: activeStrokeRef.current,
+      predictedPoints: predictedPointsRef.current,
+      selectedBounds,
       lassoPath: lassoPathRef.current,
-      hoverPoint: hoverPtRef.current,
+      hoverPoint: isDrawingRef.current ? null : hoverPtRef.current,
       hoverColor: drawingTool === 'eraser' ? '#EF4444' : currentColor,
       hoverWidth: strokeWidth,
       showHover: stylusSettings.hoverPreview && mode === 'stylus' && isActive,
@@ -174,13 +233,64 @@ function PageSheetInner({
     ctx.restore();
   }, [currentColor, drawingTool, isActive, mode, strokeWidth, stylusSettings.hoverPreview]);
 
+  const scheduleOverlayRedraw = useCallback(() => {
+    if (overlayRafRef.current !== null) return;
+    overlayRafRef.current = window.requestAnimationFrame(flushOverlayNow);
+  }, [flushOverlayNow]);
+
+  // Cleanup pending rAF timers on unmount
+  useEffect(() => {
+    return () => {
+      if (overlayRafRef.current !== null) window.cancelAnimationFrame(overlayRafRef.current);
+      stopMomentum();
+    };
+  }, [stopMomentum]);
+
+  // Native non-passive touch guard: guarantees S Pen / active stylus NEVER triggers WebView scrolling
+  useEffect(() => {
+    const live = liveCanvasRef.current;
+    if (!live) return;
+
+    const onTouchStart = (ev: TouchEvent) => {
+      if (mode !== 'stylus' || canvasLocked) return;
+      for (let i = 0; i < ev.touches.length; i++) {
+        if (isStylusTouch(ev.touches[i])) {
+          ev.preventDefault();
+          return;
+        }
+      }
+    };
+
+    const onTouchMove = (ev: TouchEvent) => {
+      if (mode !== 'stylus' || canvasLocked) return;
+      if (activePenPointerIdRef.current !== null) {
+        ev.preventDefault();
+        return;
+      }
+      for (let i = 0; i < ev.touches.length; i++) {
+        if (isStylusTouch(ev.touches[i])) {
+          ev.preventDefault();
+          return;
+        }
+      }
+    };
+
+    live.addEventListener('touchstart', onTouchStart, { passive: false });
+    live.addEventListener('touchmove', onTouchMove, { passive: false });
+    return () => {
+      live.removeEventListener('touchstart', onTouchStart);
+      live.removeEventListener('touchmove', onTouchMove);
+    };
+  }, [canvasLocked, mode]);
+
   // Sync external stroke changes (e.g., page reset or reload) without disturbing active strokes
   useEffect(() => {
     if (!isDrawingRef.current && page.strokes !== strokesRef.current) {
       strokesRef.current = page.strokes;
-      redrawCanvas();
+      redrawCommitted();
+      scheduleOverlayRedraw();
     }
-  }, [page.strokes, redrawCanvas]);
+  }, [page.strokes, redrawCommitted, scheduleOverlayRedraw]);
 
   // Sync typing HTML when unfocused or changed externally
   useEffect(() => {
@@ -191,20 +301,25 @@ function PageSheetInner({
     }
   }, [page.html, page.id]);
 
-  // Resize DPR-aware canvas to match sheet dimensions
+  // Resize DPR-aware committed + live canvases to match sheet dimensions
   useEffect(() => {
     const resize = () => {
-      const canvas = canvasRef.current;
+      const committed = committedCanvasRef.current;
+      const live = liveCanvasRef.current;
       const sheet = sheetRef.current;
-      if (!canvas || !sheet) return;
+      if (!committed || !live || !sheet) return;
       const rect = sheet.getBoundingClientRect();
-      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const dpr = getDpr();
       const nextW = Math.max(1, Math.round(rect.width * dpr));
       const nextH = Math.max(1, Math.round(rect.height * dpr));
-      if (canvas.width === nextW && canvas.height === nextH) return;
-      canvas.width = nextW;
-      canvas.height = nextH;
-      redrawCanvas();
+      if (committed.width === nextW && committed.height === nextH) return;
+      committed.width = nextW;
+      committed.height = nextH;
+      live.width = nextW;
+      live.height = nextH;
+      cachedBoundsRef.current = null;
+      redrawCommitted();
+      flushOverlayNow();
     };
     resize();
     window.addEventListener('resize', resize);
@@ -214,7 +329,7 @@ function PageSheetInner({
       window.removeEventListener('resize', resize);
       ro.disconnect();
     };
-  }, [redrawCanvas, note.scrollDirection, page.id]);
+  }, [flushOverlayNow, note.scrollDirection, page.id, redrawCommitted]);
 
   const commitStrokes = useCallback(
     (nextStrokes: Stroke[]) => {
@@ -229,7 +344,7 @@ function PageSheetInner({
   );
 
   const pushUndoSnapshot = useCallback(() => {
-    undoStackRef.current.push(JSON.parse(JSON.stringify(strokesRef.current)));
+    undoStackRef.current.push(cloneStrokes(strokesRef.current));
     if (undoStackRef.current.length > 60) undoStackRef.current.shift();
     redoStackRef.current = [];
   }, []);
@@ -237,18 +352,20 @@ function PageSheetInner({
   const handleUndo = useCallback(() => {
     const prev = undoStackRef.current.pop();
     if (!prev) return;
-    redoStackRef.current.push(JSON.parse(JSON.stringify(strokesRef.current)));
+    redoStackRef.current.push(cloneStrokes(strokesRef.current));
     commitStrokes(prev);
-    redrawCanvas();
-  }, [commitStrokes, redrawCanvas]);
+    redrawCommitted();
+    scheduleOverlayRedraw();
+  }, [commitStrokes, redrawCommitted, scheduleOverlayRedraw]);
 
   const handleRedo = useCallback(() => {
     const next = redoStackRef.current.pop();
     if (!next) return;
-    undoStackRef.current.push(JSON.parse(JSON.stringify(strokesRef.current)));
+    undoStackRef.current.push(cloneStrokes(strokesRef.current));
     commitStrokes(next);
-    redrawCanvas();
-  }, [commitStrokes, redrawCanvas]);
+    redrawCommitted();
+    scheduleOverlayRedraw();
+  }, [commitStrokes, redrawCommitted, scheduleOverlayRedraw]);
 
   const deleteSelectedStrokes = useCallback(() => {
     if (selectedIdsRef.current.size === 0) return false;
@@ -256,9 +373,10 @@ function PageSheetInner({
     const filtered = strokesRef.current.filter((s) => !selectedIdsRef.current.has(s.id));
     selectedIdsRef.current.clear();
     commitStrokes(filtered);
-    redrawCanvas();
+    redrawCommitted();
+    scheduleOverlayRedraw();
     return true;
-  }, [commitStrokes, pushUndoSnapshot, redrawCanvas]);
+  }, [commitStrokes, pushUndoSnapshot, redrawCommitted, scheduleOverlayRedraw]);
 
   useEffect(() => {
     onRegisterHandle(page.id, {
@@ -279,7 +397,7 @@ function PageSheetInner({
         const next = strokesRef.current.filter((s) => !pointHitsStroke(x, y, s, radius));
         if (next.length !== strokesRef.current.length) {
           commitStrokes(next);
-          redrawCanvas();
+          redrawCommitted();
         }
       } else {
         let changed = false;
@@ -309,23 +427,144 @@ function PageSheetInner({
         }
         if (changed) {
           commitStrokes(result);
-          redrawCanvas();
+          redrawCommitted();
         }
       }
     },
-    [commitStrokes, redrawCanvas, strokeWidth, stylusSettings.eraserBehavior],
+    [commitStrokes, redrawCommitted, strokeWidth, stylusSettings.eraserBehavior],
+  );
+
+  const appendSmoothedPoint = (pt: NormalizedInputPoint) => {
+    const stroke = activeStrokeRef.current;
+    if (!stroke) return;
+    const prev = smoothedPtRef.current;
+    if (!prev) {
+      smoothedPtRef.current = { x: pt.x, y: pt.y };
+      stroke.points.push({
+        x: pt.x,
+        y: pt.y,
+        p: pt.pressure,
+        tiltX: pt.tiltX,
+        tiltY: pt.tiltY,
+        twist: pt.twist,
+        t: pt.timestamp,
+      });
+      return;
+    }
+    const dist = Math.hypot(pt.x - prev.x, pt.y - prev.y);
+    if (dist < 0.7) return;
+    // Velocity-adaptive exponential filter: calmer on slow/tiny letters, instant on fast strokes
+    const alpha = Math.min(0.92, Math.max(0.42, 0.36 + dist * 0.048));
+    const sx = prev.x + (pt.x - prev.x) * alpha;
+    const sy = prev.y + (pt.y - prev.y) * alpha;
+    smoothedPtRef.current = { x: sx, y: sy };
+    stroke.points.push({
+      x: sx,
+      y: sy,
+      p: pt.pressure,
+      tiltX: pt.tiltX,
+      tiltY: pt.tiltY,
+      twist: pt.twist,
+      t: pt.timestamp,
+    });
+  };
+
+  const startMomentum = useCallback(
+    (scroller: HTMLElement, vxInit: number, vyInit: number) => {
+      stopMomentum();
+      const horizontal = note.scrollDirection === 'horizontal';
+      let vx = vxInit;
+      let vy = vyInit;
+      let lastTs = performance.now();
+
+      const step = (now: number) => {
+        const dt = Math.min(32, Math.max(4, now - lastTs));
+        lastTs = now;
+        const decay = Math.pow(0.925, dt / 16);
+        vx *= decay;
+        vy *= decay;
+
+        if (horizontal) {
+          if (Math.abs(vx) < 0.04) {
+            momentumRafRef.current = null;
+            return;
+          }
+          scroller.scrollLeft -= vx * dt;
+        } else {
+          if (Math.abs(vy) < 0.04) {
+            momentumRafRef.current = null;
+            return;
+          }
+          scroller.scrollTop -= vy * dt;
+        }
+        momentumRafRef.current = window.requestAnimationFrame(step);
+      };
+
+      if ((horizontal && Math.abs(vx) > 0.12) || (!horizontal && Math.abs(vy) > 0.12)) {
+        momentumRafRef.current = window.requestAnimationFrame(step);
+      }
+    },
+    [note.scrollDirection, stopMomentum],
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (mode !== 'stylus' || canvasLocked || !inkLayerVisible) return;
-    const canvas = canvasRef.current;
+    const canvas = liveCanvasRef.current;
     if (!canvas) return;
     onActivatePage(pageIndex);
 
+    const isPen = e.pointerType === 'pen';
+    const isTouch = e.pointerType === 'touch';
+
+    if (isTouch) {
+      activeTouchPointersRef.current.add(e.pointerId);
+      // Two+ fingers: cancel single-finger scroll momentum cleanly
+      if (activeTouchPointersRef.current.size > 1) {
+        fingerScrollRef.current = null;
+        stopMomentum();
+        return;
+      }
+    }
+
+    const allowFingerDraw = note.fingerDrawing && stylusSettings.fingerDrawing;
+
+    // Dedicated Finger-Scroll path: when stylus is active OR finger drawing is disabled,
+    // single-finger drags smoothly scroll the page while S Pen ALWAYS writes with zero hijacking.
+    if (isTouch && (!allowFingerDraw || activePenPointerIdRef.current !== null)) {
+      if (activePenPointerIdRef.current !== null) return;
+      // Ignore very large palm contacts silently
+      const contactSize = Math.max(e.width || 0, e.height || 0);
+      if (contactSize > 65) return;
+      stopMomentum();
+      const scroller = canvas.closest('[data-editor-scroll]') as HTMLElement | null;
+      if (scroller) {
+        canvas.setPointerCapture(e.pointerId);
+        fingerScrollRef.current = {
+          pointerId: e.pointerId,
+          lastX: e.clientX,
+          lastY: e.clientY,
+          lastTime: e.timeStamp || performance.now(),
+          vx: 0,
+          vy: 0,
+          scroller,
+        };
+      }
+      return;
+    }
+
+    if (isPen) {
+      e.preventDefault();
+      stopMomentum();
+      fingerScrollRef.current = null;
+      activePenPointerIdRef.current = e.pointerId;
+    }
+
     const bounds = canvas.getBoundingClientRect();
+    cachedBoundsRef.current = bounds;
+
     const mergedSettings: StylusSettings = {
       ...stylusSettings,
-      fingerDrawing: note.fingerDrawing && stylusSettings.fingerDrawing,
+      fingerDrawing: allowFingerDraw,
     };
 
     const bundle = inputMgrRef.current.normalizeEvent(
@@ -337,6 +576,7 @@ function PageSheetInner({
     );
     const pt = bundle.points[0];
     if (!pt || !bundle.decision.allowDraw) {
+      if (isPen) activePenPointerIdRef.current = null;
       return;
     }
 
@@ -344,10 +584,12 @@ function PageSheetInner({
 
     if (pt.isBarrelButton && !pt.isEraserButton) {
       if (stylusSettings.buttonShortcut === 'undo') {
+        if (isPen) activePenPointerIdRef.current = null;
         onBarrelUndo();
         return;
       }
       if (stylusSettings.buttonShortcut === 'toggle-mode') {
+        if (isPen) activePenPointerIdRef.current = null;
         onSwitchMode('typing');
         return;
       }
@@ -393,7 +635,7 @@ function PageSheetInner({
       lassoPathRef.current = [{ x: pt.x, y: pt.y }];
       isDrawingRef.current = true;
       onDrawingStateChange(true);
-      redrawCanvas();
+      scheduleOverlayRedraw();
       return;
     }
 
@@ -409,7 +651,9 @@ function PageSheetInner({
             ? 'fineliner'
             : 'pen';
 
-    const newStroke: Stroke = {
+    smoothedPtRef.current = { x: pt.x, y: pt.y };
+    predictedPointsRef.current = [];
+    activeStrokeRef.current = {
       id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       color: currentColor,
       tool: strokeTool,
@@ -430,15 +674,44 @@ function PageSheetInner({
       ],
     };
 
-    activeStrokeRef.current = newStroke;
-    strokesRef.current = [...strokesRef.current, newStroke];
-    redrawCanvas();
+    scheduleOverlayRedraw();
   };
 
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const canvas = canvasRef.current;
+    const canvas = liveCanvasRef.current;
     if (!canvas) return;
-    const bounds = canvas.getBoundingClientRect();
+
+    // Handle active single-finger scroll forwarding
+    const fs = fingerScrollRef.current;
+    if (fs && e.pointerId === fs.pointerId && e.pointerType === 'touch') {
+      const now = e.timeStamp || performance.now();
+      const dt = Math.max(4, now - fs.lastTime);
+      const dx = e.clientX - fs.lastX;
+      const dy = e.clientY - fs.lastY;
+      if (fs.scroller) {
+        if (note.scrollDirection === 'horizontal') {
+          fs.scroller.scrollLeft -= dx;
+        } else {
+          fs.scroller.scrollTop -= dy;
+        }
+      }
+      fs.vx = fs.vx * 0.4 + (dx / dt) * 0.6;
+      fs.vy = fs.vy * 0.4 + (dy / dt) * 0.6;
+      fs.lastX = e.clientX;
+      fs.lastY = e.clientY;
+      fs.lastTime = now;
+      return;
+    }
+
+    // While a stylus stroke is active, ignore stray touch move events completely
+    if (activePenPointerIdRef.current !== null && e.pointerId !== activePenPointerIdRef.current) {
+      return;
+    }
+
+    const bounds =
+      isDrawingRef.current && cachedBoundsRef.current
+        ? cachedBoundsRef.current
+        : canvas.getBoundingClientRect();
 
     const phase = isDrawingRef.current ? 'move' : 'hover';
     const bundle = inputMgrRef.current.normalizeEvent(
@@ -452,8 +725,14 @@ function PageSheetInner({
     hoverPtRef.current = lastPt ?? null;
 
     if (!isDrawingRef.current) {
-      if (stylusSettings.hoverPreview && mode === 'stylus' && isActive) redrawCanvas();
+      if (stylusSettings.hoverPreview && mode === 'stylus' && isActive) {
+        scheduleOverlayRedraw();
+      }
       return;
+    }
+
+    if (e.pointerType === 'pen') {
+      e.preventDefault();
     }
 
     if (eraserActiveRef.current) {
@@ -471,7 +750,8 @@ function PageSheetInner({
             : s,
         );
         lastDragPtRef.current = { x: lastPt.x, y: lastPt.y };
-        redrawCanvas();
+        redrawCommitted();
+        scheduleOverlayRedraw();
         return;
       }
       if (dragModeRef.current === 'resize' && lastDragPtRef.current) {
@@ -495,12 +775,13 @@ function PageSheetInner({
               : s,
           );
           lastDragPtRef.current = { x: lastPt.x, y: lastPt.y };
-          redrawCanvas();
+          redrawCommitted();
+          scheduleOverlayRedraw();
         }
         return;
       }
       lassoPathRef.current.push({ x: lastPt.x, y: lastPt.y });
-      redrawCanvas();
+      scheduleOverlayRedraw();
       return;
     }
 
@@ -510,35 +791,64 @@ function PageSheetInner({
           activeStrokeRef.current.points[0],
           { x: lastPt.x, y: lastPt.y, p: lastPt.pressure },
         ];
+        predictedPointsRef.current = [];
       } else {
         for (const p of bundle.points) {
-          activeStrokeRef.current.points.push({
-            x: p.x,
-            y: p.y,
-            p: p.pressure,
-            tiltX: p.tiltX,
-            tiltY: p.tiltY,
-            twist: p.twist,
-            t: p.timestamp,
-          });
+          appendSmoothedPoint(p);
+        }
+        // Use browser-predicted points strictly on the live overlay for low-latency tip tracking
+        const native = e.nativeEvent as PointerEvent & {
+          getPredictedEvents?: () => PointerEvent[];
+        };
+        if (typeof native.getPredictedEvents === 'function' && activeStrokeRef.current.points.length > 0) {
+          const pred = native.getPredictedEvents();
+          const lastP = activeStrokeRef.current.points[activeStrokeRef.current.points.length - 1].p ?? 0.5;
+          predictedPointsRef.current = pred.slice(0, 2).map((ev) => ({
+            x: ev.clientX - bounds.left,
+            y: ev.clientY - bounds.top,
+            p: lastP,
+          }));
+        } else {
+          predictedPointsRef.current = [];
         }
       }
-      redrawCanvas();
+      scheduleOverlayRedraw();
     }
   };
 
-  const finishPointer = (pointerId: number, cancelled = false) => {
+  const finishPointer = (pointerId: number, pointerType: string, cancelled = false) => {
+    if (pointerType === 'touch') {
+      activeTouchPointersRef.current.delete(pointerId);
+    }
+
+    // Finish finger-scroll forwarding with smooth inertia
+    const fs = fingerScrollRef.current;
+    if (fs && pointerId === fs.pointerId) {
+      fingerScrollRef.current = null;
+      if (!cancelled && fs.scroller) {
+        startMomentum(fs.scroller, fs.vx, fs.vy);
+      }
+      return;
+    }
+
     inputMgrRef.current.palmRejection.releasePointer(pointerId);
     if (cancelled) {
       inputMgrRef.current.palmRejection.cancelAll();
     }
+    if (pointerId === activePenPointerIdRef.current) {
+      activePenPointerIdRef.current = null;
+    }
+
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
+    cachedBoundsRef.current = null;
+    smoothedPtRef.current = null;
+    predictedPointsRef.current = [];
     onDrawingStateChange(false);
 
     if (eraserActiveRef.current) {
       eraserActiveRef.current = false;
-      redrawCanvas();
+      scheduleOverlayRedraw();
       return;
     }
 
@@ -547,7 +857,8 @@ function PageSheetInner({
         dragModeRef.current = 'none';
         lastDragPtRef.current = null;
         commitStrokes([...strokesRef.current]);
-        redrawCanvas();
+        redrawCommitted();
+        scheduleOverlayRedraw();
         return;
       }
       const poly = lassoPathRef.current;
@@ -562,21 +873,31 @@ function PageSheetInner({
         if (hits.size > 0) onToast(`Selected ${hits.size} stroke(s) — drag to move`);
       }
       lassoPathRef.current = [];
-      redrawCanvas();
+      scheduleOverlayRedraw();
       return;
     }
 
     if (activeStrokeRef.current) {
       const s = activeStrokeRef.current;
+      activeStrokeRef.current = null;
       if (straightenLines && s.tool !== 'shape' && s.points.length > 2) {
-        const first = s.points[0];
-        const last = s.points[s.points.length - 1];
-        s.points = [first, last];
+        s.points = [s.points[0], s.points[s.points.length - 1]];
         s.straightened = true;
       }
-      activeStrokeRef.current = null;
-      commitStrokes([...strokesRef.current]);
-      redrawCanvas();
+      // Fast path: paint only the finished stroke onto the committed bitmap, then clear live overlay
+      const committed = committedCanvasRef.current;
+      if (committed) {
+        const ctx = committed.getContext('2d');
+        if (ctx) {
+          const dpr = getDpr();
+          ctx.save();
+          ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+          renderSingleStroke(ctx, s);
+          ctx.restore();
+        }
+      }
+      commitStrokes([...strokesRef.current, s]);
+      flushOverlayNow();
     }
   };
 
@@ -600,14 +921,9 @@ function PageSheetInner({
   );
   const coverPal = COVER_PALETTES[note.cover.palette] ?? COVER_PALETTES.cobalt;
 
-  // Let finger swipes scroll smoothly between pages unless finger drawing is explicitly enabled
-  const allowFingerDraw = note.fingerDrawing && stylusSettings.fingerDrawing;
-  const canvasTouchClass =
-    mode === 'stylus' && !canvasLocked && allowFingerDraw
-      ? 'touch-none'
-      : note.scrollDirection === 'horizontal'
-        ? 'touch-pan-x'
-        : 'touch-pan-y';
+  // Always lock browser touch scrolling on the active stylus overlay so Android WebView
+  // NEVER steals S Pen vertical strokes; single-finger drags are cleanly forwarded to scroll.
+  const stylusInteractive = mode === 'stylus' && !canvasLocked;
 
   return (
     <article
@@ -862,24 +1178,32 @@ function PageSheetInner({
         </div>
       ))}
 
-      {/* Layer 2: Universal Multi-Brand Stylus Ink Canvas */}
+      {/* Layer 2A: Committed Stylus Ink Canvas (zero redraws while writing!) */}
       <canvas
-        ref={canvasRef}
+        ref={committedCanvasRef}
+        className={`pointer-events-none absolute inset-0 w-full h-full z-10 ${
+          inkLayerVisible ? 'opacity-100' : 'opacity-0'
+        }`}
+      />
+
+      {/* Layer 2B: Live Active Stroke & Hover Overlay (120Hz rAF, touch-none so S Pen NEVER scrolls) */}
+      <canvas
+        ref={liveCanvasRef}
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
-        onPointerUp={(e) => finishPointer(e.pointerId, false)}
-        onPointerCancel={(e) => finishPointer(e.pointerId, true)}
+        onPointerUp={(e) => finishPointer(e.pointerId, e.pointerType, false)}
+        onPointerCancel={(e) => finishPointer(e.pointerId, e.pointerType, true)}
         onPointerLeave={() => {
-          hoverPtRef.current = null;
-          redrawCanvas();
+          if (!isDrawingRef.current) {
+            hoverPtRef.current = null;
+            scheduleOverlayRedraw();
+          }
         }}
-        className={`absolute inset-0 w-full h-full z-10 ${canvasTouchClass} ${
+        className={`absolute inset-0 w-full h-full z-10 ${
           inkLayerVisible ? 'opacity-100' : 'opacity-0'
         } ${
-          mode === 'stylus' && !canvasLocked
-            ? drawingTool === 'lasso'
-              ? 'cursor-default'
-              : 'cursor-crosshair'
+          stylusInteractive
+            ? `touch-none ${drawingTool === 'lasso' ? 'cursor-default' : 'cursor-crosshair'}`
             : 'pointer-events-none'
         }`}
       />

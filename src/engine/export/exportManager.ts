@@ -1,22 +1,38 @@
+import { Capacitor } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Share } from '@capacitor/share';
 import { jsPDF } from 'jspdf';
 import { PAGE_BACKGROUND_STYLES } from '../../data/seed';
 import { getAllAttachmentsForNote } from '../../db/database';
 import { renderSingleStroke } from '../stylus/StrokeRenderer';
 import type { NoteItem, NotePage, PageBackgroundId, PageTemplate, StoredAttachmentRecord } from '../../types';
 
+export type PdfDeliveryOutcome = 'shared' | 'downloaded' | 'saved-documents' | 'canceled';
+
 function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
   a.download = filename;
+  a.rel = 'noopener';
   document.body.appendChild(a);
   a.click();
   a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
 }
 
 function safeName(title: string): string {
   return title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'note';
+}
+
+function isCanceledError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err ?? '');
+  return /cancel/i.test(msg);
+}
+
+function extractBase64Payload(dataUri: string): string {
+  const idx = dataUri.indexOf('base64,');
+  return idx >= 0 ? dataUri.slice(idx + 7) : dataUri;
 }
 
 export function htmlToMarkdown(html: string): string {
@@ -101,7 +117,7 @@ export function exportNoteAsMarkdown(note: NoteItem): void {
       p.textBoxes.forEach((tb) => sections.push(`- ${tb.text}`));
     }
     if (p.strokes.length > 0) {
-      sections.push('', `> _(${p.strokes.length} stylus ink stroke(s) — export as PNG or PDF to preserve ink.)_`);
+      sections.push('', `> _(${p.strokes.length} stylus ink stroke(s) — export as PDF to preserve ink.)_`);
     }
     sections.push('');
   });
@@ -202,13 +218,90 @@ async function blobToImage(blob: Blob): Promise<HTMLImageElement | null> {
   });
 }
 
+function collectTextBlocks(html: string): { tag: string; text: string; checked?: string | null }[] {
+  const tmp = document.createElement('div');
+  tmp.innerHTML = html || '';
+  const blocks: { tag: string; text: string; checked?: string | null }[] = [];
+
+  const walk = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const txt = (node.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (txt) blocks.push({ tag: 'p', text: txt });
+      return;
+    }
+    if (!(node instanceof HTMLElement)) return;
+    const tag = node.tagName.toLowerCase();
+
+    if (tag === 'h1' || tag === 'h2' || tag === 'h3' || tag === 'p' || tag === 'blockquote') {
+      const txt = (node.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (txt) blocks.push({ tag, text: txt });
+      return;
+    }
+    if (tag === 'li') {
+      const txt = (node.textContent ?? '').replace(/\s+/g, ' ').trim();
+      if (txt) blocks.push({ tag: 'li', text: txt, checked: node.getAttribute('data-checked') });
+      return;
+    }
+    if (tag === 'ul' || tag === 'ol') {
+      Array.from(node.children).forEach(walk);
+      return;
+    }
+    if (tag === 'table') {
+      Array.from(node.querySelectorAll('tr')).forEach((tr) => {
+        const rowTxt = Array.from(tr.querySelectorAll('th,td'))
+          .map((c) => (c.textContent ?? '').trim())
+          .join('  |  ');
+        if (rowTxt.trim()) blocks.push({ tag: 'p', text: rowTxt });
+      });
+      return;
+    }
+    if (tag === 'div') {
+      const hasBlockChild = Array.from(node.children).some((c) =>
+        ['h1', 'h2', 'h3', 'p', 'div', 'ul', 'ol', 'li', 'blockquote', 'table'].includes(c.tagName.toLowerCase()),
+      );
+      if (hasBlockChild) {
+        Array.from(node.childNodes).forEach(walk);
+      } else {
+        const txt = (node.textContent ?? '').replace(/\s+/g, ' ').trim();
+        if (txt) blocks.push({ tag: 'p', text: txt });
+      }
+      return;
+    }
+    Array.from(node.childNodes).forEach(walk);
+  };
+
+  Array.from(tmp.childNodes).forEach(walk);
+  return blocks;
+}
+
 export async function renderPageToCanvas(
   note: NoteItem,
   page: NotePage,
   attachmentsMap: Map<string, StoredAttachmentRecord>,
 ): Promise<HTMLCanvasElement> {
+  // Base A4-proportioned logical canvas; expand dynamically if strokes/items sit further out
+  let contentW = 960;
+  let contentH = 1280;
+
+  for (const s of page.strokes) {
+    for (const pt of s.points) {
+      if (pt.x + 28 > contentW) contentW = pt.x + 28;
+      if (pt.y + 28 > contentH) contentH = pt.y + 28;
+    }
+  }
+  for (const st of page.stickyNotes) {
+    if (st.x + 210 > contentW) contentW = st.x + 210;
+    if (st.y + 140 > contentH) contentH = st.y + 140;
+  }
+  for (const tb of page.textBoxes) {
+    if (tb.x + tb.width + 20 > contentW) contentW = tb.x + tb.width + 20;
+    if (tb.y + 92 > contentH) contentH = tb.y + 92;
+  }
+
   const width = 960;
   const height = 1280;
+  const fitScale = Math.min(1, width / contentW, height / contentH);
+
   const canvas = document.createElement('canvas');
   canvas.width = width;
   canvas.height = height;
@@ -222,64 +315,55 @@ export async function renderPageToCanvas(
 
   drawTemplateOnCanvas(ctx, width, height, page.template ?? note.pageTemplate, bgMeta.isLight);
 
-  // Render text blocks
-  const tmp = document.createElement('div');
-  tmp.innerHTML = page.html;
+  ctx.save();
+  if (fitScale < 1) {
+    ctx.scale(fitScale, fitScale);
+  }
+
+  // Render typed text blocks (handles h1-h3, p, div, li, blockquote, table, bare text)
+  const blocks = collectTextBlocks(page.html);
   let y = 72;
   const padX = 56;
-  const maxW = width - padX * 2;
+  const maxW = Math.max(240, contentW - padX * 2);
   ctx.fillStyle = bgMeta.textHex;
 
-  const blocks = tmp.querySelectorAll('h1, h2, h3, p, li, blockquote');
-  if (blocks.length === 0) {
-    ctx.font = '400 18px Geist, sans-serif';
-    wrapText(ctx, tmp.innerText || '', maxW).forEach((ln) => {
-      ctx.fillText(ln, padX, y);
-      y += 28;
-    });
-  } else {
-    blocks.forEach((el) => {
-      const tag = el.tagName.toLowerCase();
-      const text = (el.textContent ?? '').trim();
-      if (!text) return;
-      if (tag === 'h1') {
-        ctx.font = '700 32px Mulish, sans-serif';
-        wrapText(ctx, text, maxW).forEach((ln) => {
-          ctx.fillText(ln, padX, y);
-          y += 42;
-        });
-        y += 8;
-      } else if (tag === 'h2') {
-        ctx.font = '600 24px Mulish, sans-serif';
-        wrapText(ctx, text, maxW).forEach((ln) => {
-          ctx.fillText(ln, padX, y);
-          y += 32;
-        });
-        y += 6;
-      } else if (tag === 'h3') {
-        ctx.font = '600 20px Mulish, sans-serif';
-        wrapText(ctx, text, maxW).forEach((ln) => {
-          ctx.fillText(ln, padX, y);
-          y += 28;
-        });
-        y += 4;
-      } else if (tag === 'li') {
-        ctx.font = '400 17px Geist, sans-serif';
-        const checked = el.getAttribute('data-checked');
-        const prefix = checked === 'true' ? '☑ ' : checked === 'false' ? '☐ ' : '• ';
-        wrapText(ctx, prefix + text, maxW - 18).forEach((ln) => {
-          ctx.fillText(ln, padX + 12, y);
-          y += 26;
-        });
-      } else {
-        ctx.font = '400 18px Geist, sans-serif';
-        wrapText(ctx, text, maxW).forEach((ln) => {
-          ctx.fillText(ln, padX, y);
-          y += 28;
-        });
-        y += 10;
+  for (const blk of blocks) {
+    if (blk.tag === 'h1') {
+      ctx.font = '700 32px Mulish, sans-serif';
+      for (const ln of wrapText(ctx, blk.text, maxW)) {
+        ctx.fillText(ln, padX, y);
+        y += 42;
       }
-    });
+      y += 8;
+    } else if (blk.tag === 'h2') {
+      ctx.font = '600 24px Mulish, sans-serif';
+      for (const ln of wrapText(ctx, blk.text, maxW)) {
+        ctx.fillText(ln, padX, y);
+        y += 32;
+      }
+      y += 6;
+    } else if (blk.tag === 'h3') {
+      ctx.font = '600 20px Mulish, sans-serif';
+      for (const ln of wrapText(ctx, blk.text, maxW)) {
+        ctx.fillText(ln, padX, y);
+        y += 28;
+      }
+      y += 4;
+    } else if (blk.tag === 'li') {
+      ctx.font = '400 17px Geist, sans-serif';
+      const prefix = blk.checked === 'true' ? '☑ ' : blk.checked === 'false' ? '☐ ' : '• ';
+      for (const ln of wrapText(ctx, prefix + blk.text, maxW - 18)) {
+        ctx.fillText(ln, padX + 12, y);
+        y += 26;
+      }
+    } else {
+      ctx.font = '400 18px Geist, sans-serif';
+      for (const ln of wrapText(ctx, blk.text, maxW)) {
+        ctx.fillText(ln, padX, y);
+        y += 28;
+      }
+      y += 8;
+    }
   }
 
   // Render image attachments
@@ -293,7 +377,7 @@ export async function renderPageToCanvas(
     const ratio = img.naturalHeight / Math.max(1, img.naturalWidth);
     const targetH = targetW * ratio;
     const ix = ref.x ?? padX;
-    const iy = ref.y ?? Math.min(height - targetH - 40, y + 16);
+    const iy = ref.y ?? Math.min(contentH - targetH - 40, y + 16);
     ctx.drawImage(img, ix, iy, targetW, targetH);
     y = Math.max(y, iy + targetH + 20);
   }
@@ -333,6 +417,7 @@ export async function renderPageToCanvas(
     renderSingleStroke(ctx, s);
   }
 
+  ctx.restore();
   return canvas;
 }
 
@@ -350,19 +435,97 @@ export async function exportPageAsPng(note: NoteItem, pageIndex: number): Promis
   });
 }
 
-export async function exportNoteAsPdf(note: NoteItem): Promise<void> {
+async function buildNotePdf(note: NoteItem): Promise<{ pdf: jsPDF; filename: string }> {
   const recs = await getAllAttachmentsForNote(note.id);
   const map = new Map(recs.map((r) => [r.id, r]));
   const pdf = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const pw = pdf.internal.pageSize.getWidth();
   const ph = pdf.internal.pageSize.getHeight();
+  const pages = note.pages.length > 0 ? note.pages : [];
 
-  for (let i = 0; i < note.pages.length; i++) {
+  for (let i = 0; i < pages.length; i++) {
     if (i > 0) pdf.addPage();
-    const canvas = await renderPageToCanvas(note, note.pages[i], map);
-    const dataUrl = canvas.toDataURL('image/png', 0.92);
-    pdf.addImage(dataUrl, 'PNG', 0, 0, pw, ph);
+    const canvas = await renderPageToCanvas(note, pages[i], map);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.92);
+    pdf.addImage(dataUrl, 'JPEG', 0, 0, pw, ph, undefined, 'FAST');
   }
 
-  pdf.save(`${safeName(note.title)}.pdf`);
+  return { pdf, filename: `${safeName(note.title)}.pdf` };
+}
+
+async function deliverPdfFile(
+  pdf: jsPDF,
+  note: NoteItem,
+  filename: string,
+  intent: 'export' | 'share',
+): Promise<PdfDeliveryOutcome> {
+  const title = note.title?.trim() || 'Note';
+
+  if (Capacitor.isNativePlatform()) {
+    const base64 = extractBase64Payload(pdf.output('datauristring'));
+    await Filesystem.writeFile({
+      path: filename,
+      data: base64,
+      directory: Directory.Cache,
+      recursive: true,
+    });
+    const { uri } = await Filesystem.getUri({
+      directory: Directory.Cache,
+      path: filename,
+    });
+
+    try {
+      await Share.share({
+        title,
+        text: `${title} (PDF)`,
+        files: [uri],
+        dialogTitle: intent === 'share' ? 'Share PDF' : 'Save or share PDF',
+      });
+      return 'shared';
+    } catch (err) {
+      if (isCanceledError(err)) {
+        return 'canceled';
+      }
+      // Fallback: write directly to Documents so user still gets a real PDF file
+      await Filesystem.writeFile({
+        path: `NoteAndStylus/${filename}`,
+        data: base64,
+        directory: Directory.Documents,
+        recursive: true,
+      });
+      return 'saved-documents';
+    }
+  }
+
+  // Web / browser flow
+  const pdfBlob = pdf.output('blob');
+  if (intent === 'share' && typeof navigator !== 'undefined' && typeof navigator.share === 'function') {
+    const file = new File([pdfBlob], filename, { type: 'application/pdf' });
+    const canShareFiles =
+      typeof navigator.canShare === 'function' ? navigator.canShare({ files: [file] }) : false;
+    if (canShareFiles) {
+      try {
+        await navigator.share({ title, text: `${title} (PDF)`, files: [file] });
+        return 'shared';
+      } catch (err) {
+        if (isCanceledError(err) || (err instanceof DOMException && err.name === 'AbortError')) {
+          return 'canceled';
+        }
+        // Fall through to direct download
+      }
+    }
+  }
+
+  downloadBlob(pdfBlob, filename);
+  return 'downloaded';
+}
+
+export async function exportNoteAsPdf(note: NoteItem): Promise<PdfDeliveryOutcome> {
+  const { pdf, filename } = await buildNotePdf(note);
+  return deliverPdfFile(pdf, note, filename, 'export');
+}
+
+export async function shareNoteAsPdf(note: NoteItem): Promise<PdfDeliveryOutcome> {
+  const { pdf, filename } = await buildNotePdf(note);
+  return deliverPdfFile(pdf, note, filename, 'share');
 }

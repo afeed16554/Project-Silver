@@ -41,10 +41,9 @@ import {
   saveAttachmentToDB,
 } from '../db/database';
 import {
-  exportNoteAsJson,
-  exportNoteAsMarkdown,
   exportNoteAsPdf,
-  exportPageAsPng,
+  shareNoteAsPdf,
+  type PdfDeliveryOutcome,
 } from '../engine/export/exportManager';
 import { TouchGestureManager, type GestureState } from '../engine/stylus/TouchGestureManager';
 import { stripHtmlToExcerpt } from '../store/useWorkspaceStore';
@@ -264,6 +263,7 @@ export function NoteEditor({
   const scrollViewportRef = useRef<HTMLDivElement | null>(null);
   const pageHandlesRef = useRef<Map<string, PageSheetHandle>>(new Map());
   const isDrawingRef = useRef(false);
+  const isExportingRef = useRef(false);
   const activePageIdx = Math.min(Math.max(0, note.activePageIndex), note.pages.length - 1);
   const [visiblePageIdx, setVisiblePageIdx] = useState(activePageIdx);
   const activePageIdxRef = useRef(visiblePageIdx);
@@ -743,35 +743,42 @@ export function NoteEditor({
     }
   };
 
-  const handleExport = async (format: 'json' | 'md' | 'pdf' | 'png') => {
-    try {
-      if (format === 'json') {
-        exportNoteAsJson(note);
-        onToast('Downloaded JSON backup');
-      } else if (format === 'md') {
-        exportNoteAsMarkdown(note);
-        onToast('Exported Markdown file');
-      } else if (format === 'png') {
-        await exportPageAsPng(note, activePageIdx);
-        onToast(`Exported page ${activePageIdx + 1} as PNG`);
-      } else {
-        onToast('Generating PDF...');
-        await exportNoteAsPdf(note);
-        onToast('Exported multi-page PDF');
-      }
-    } catch {
-      onToast(`Failed to export ${format.toUpperCase()}`);
+  const reportPdfOutcome = (outcome: PdfDeliveryOutcome, intent: 'export' | 'share') => {
+    if (outcome === 'canceled') return;
+    if (outcome === 'saved-documents') {
+      onToast('Saved PDF to Documents/NoteAndStylus');
+    } else if (outcome === 'downloaded') {
+      onToast('Downloaded PDF');
+    } else {
+      onToast(intent === 'share' ? 'PDF ready to share' : 'PDF ready to save or share');
     }
   };
 
-  const handleShare = async () => {
-    const summary = `${note.title}\n\n${note.pages.map((p, i) => `Page ${i + 1}: ${stripHtmlToExcerpt(p.html)}`).join('\n')}`;
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(summary).catch(() => undefined);
-      onToast('Copied note summary to clipboard');
-    } else {
-      onToast('Share ready — use Export PDF or Markdown');
+  const runPdfAction = async (intent: 'export' | 'share') => {
+    if (isExportingRef.current) return;
+    isExportingRef.current = true;
+    try {
+      onToast('Generating PDF...');
+      const outcome =
+        intent === 'share' ? await shareNoteAsPdf(note) : await exportNoteAsPdf(note);
+      reportPdfOutcome(outcome, intent);
+    } catch {
+      onToast(intent === 'share' ? 'Failed to share PDF' : 'Failed to export PDF');
+    } finally {
+      isExportingRef.current = false;
     }
+  };
+
+  const handleExport = async (format: 'json' | 'md' | 'pdf' | 'png') => {
+    if (format !== 'pdf') {
+      onToast(`${format.toUpperCase()} export coming soon`);
+      return;
+    }
+    await runPdfAction('export');
+  };
+
+  const handleShare = async () => {
+    await runPdfAction('share');
   };
 
   // Reading / Editing mode toggle
@@ -896,29 +903,32 @@ export function NoteEditor({
   const handleWorkspaceTouchStart = useCallback(
     (e: React.TouchEvent<HTMLDivElement>) => {
       if (mode === 'reading' || isDrawingRef.current || e.touches.length !== 1) return;
-      if (e.touches.length >= 2) return;
+      const touch = e.touches[0] as Touch & { touchType?: string };
+      // Stylus touches must never trigger pull-to-add-page or scroll gestures
+      if (touch.touchType === 'stylus') return;
       const target = e.target as HTMLElement | null;
-      const allowFingerDraw = note.fingerDrawing && stylusSettings.fingerDrawing;
-      if (mode === 'stylus' && target?.tagName === 'CANVAS' && !canvasLocked && allowFingerDraw) {
+      if (mode === 'stylus' && target?.tagName === 'CANVAS' && !canvasLocked) {
         return;
       }
       if (!isAtPageEnd()) return;
       pullStartRef.current = {
-        x: e.touches[0].clientX,
-        y: e.touches[0].clientY,
+        x: touch.clientX,
+        y: touch.clientY,
         active: true,
       };
     },
-    [canvasLocked, isAtPageEnd, mode, note.fingerDrawing, stylusSettings.fingerDrawing],
+    [canvasLocked, isAtPageEnd, mode],
   );
 
   const handleWorkspaceTouchMove = useCallback(
     (e: React.TouchEvent<HTMLDivElement>) => {
       const start = pullStartRef.current;
       if (!start?.active || mode === 'reading' || e.touches.length !== 1) return;
+      const touch = e.touches[0] as Touch & { touchType?: string };
+      if (touch.touchType === 'stylus') return;
       const delta = isHorizontalPages
-        ? start.x - e.touches[0].clientX
-        : start.y - e.touches[0].clientY;
+        ? start.x - touch.clientX
+        : start.y - touch.clientY;
       if (delta > 10) {
         setPullClamped((delta - 10) / PULL_THRESHOLD_PX);
       } else if (pullProgressRef.current > 0) {
@@ -1044,14 +1054,14 @@ export function NoteEditor({
         onChange={handleFileChange}
       />
 
-      {/* Pinned Top Floating Pill Toolbar Container (One UI 10 Frosted Gaussian Blur) */}
-      <header className="shrink-0 w-full max-w-full flex flex-nowrap items-center justify-center gap-gutter-sm sm:gap-gutter-md px-gutter-md sm:px-gutter-lg pt-gutter-md sm:pt-gutter-lg pb-gutter-sm z-30 min-w-0">
+      {/* True Floating Top Pill Toolbar Overlay (pages scroll full-bleed underneath) */}
+      <header className="pointer-events-none absolute top-0 inset-x-0 w-full max-w-full flex flex-nowrap items-center justify-center gap-gutter-sm sm:gap-gutter-md px-gutter-md sm:px-gutter-lg pt-gutter-md sm:pt-gutter-lg pb-gutter-sm z-30 min-w-0">
         {/* Standalone Back Button */}
         <button
           type="button"
           aria-label="Back to library"
           onClick={onBack}
-          className="h-12 w-12 rounded-full bg-dark-surface-container/65 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 flex items-center justify-center shrink-0 text-dark-primary hover:bg-dark-surface-container-highest transition-colors"
+          className="pointer-events-auto h-12 w-12 rounded-full bg-dark-surface-container/75 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 shadow-lg flex items-center justify-center shrink-0 text-dark-primary hover:bg-dark-surface-container-highest transition-colors"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
         </button>
@@ -1060,7 +1070,7 @@ export function NoteEditor({
         <div
           role="group"
           aria-label="Reading and editing mode"
-          className="h-12 flex items-center gap-gutter-xs px-1.5 rounded-full bg-dark-surface-container/65 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 shrink-0"
+          className="pointer-events-auto h-12 flex items-center gap-gutter-xs px-1.5 rounded-full bg-dark-surface-container/75 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 shadow-lg shrink-0"
         >
           <button
             type="button"
@@ -1092,7 +1102,7 @@ export function NoteEditor({
 
         {/* ACTIVE TOOLS PILL (single-row, horizontally scrollable with edge fades on small windows) */}
         {mode !== 'reading' && (
-          <div className="relative min-w-0 max-w-full flex items-center rounded-full bg-dark-surface-container/70 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 overflow-hidden animate-toolbar-in">
+          <div className="pointer-events-auto relative min-w-0 max-w-full flex items-center rounded-full bg-dark-surface-container/78 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 shadow-lg overflow-hidden animate-toolbar-in">
             {toolbarScrollState.left && (
               <div
                 aria-hidden="true"
@@ -1637,7 +1647,7 @@ export function NoteEditor({
 
       {/* In-note Search Bar */}
       {openMenu === 'search' && (
-        <div className="z-30 flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-dark-surface-container/95 border border-dark-outline-variant/60 w-full max-w-md shadow-xl">
+        <div className="fixed top-20 left-1/2 -translate-x-1/2 z-40 flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-dark-surface-container/95 backdrop-blur-2xl border border-dark-primary/15 w-[min(92vw,28rem)] shadow-2xl">
           <input
             type="search"
             autoFocus
@@ -1662,15 +1672,16 @@ export function NoteEditor({
         </div>
       )}
 
-      {/* Continuous Multi-Page Swipe/Scroll Workspace (Samsung Notes-style flow) */}
+      {/* Full-Bleed Continuous Multi-Page Swipe/Scroll Workspace (scrolls under floating toolbar) */}
       <div
         ref={scrollViewportRef}
+        data-editor-scroll="true"
         onTouchStart={handleWorkspaceTouchStart}
         onTouchMove={handleWorkspaceTouchMove}
         onTouchEnd={finishPullGesture}
         onTouchCancel={() => setPullClamped(0)}
         onWheel={handleWorkspaceWheel}
-        className={`w-full flex-1 min-h-0 z-10 px-gutter-md sm:px-gutter-lg pt-gutter-xs pb-16 overscroll-contain ${
+        className={`w-full h-full flex-1 min-h-0 z-10 px-gutter-md sm:px-gutter-lg pt-20 sm:pt-[88px] pb-20 overscroll-contain ${
           isHorizontalPages
             ? 'overflow-x-auto overflow-y-auto snap-x snap-mandatory flex items-start gap-gutter-lg'
             : 'overflow-y-auto overflow-x-hidden flex flex-col items-center gap-5'
@@ -2082,7 +2093,7 @@ export function NoteEditor({
             onToast('Pasted page');
           }}
           hasClipboard={pageClipboard !== null}
-          onExportPagePng={(idx) => void exportPageAsPng(note, idx)}
+          onExportPagePng={() => onToast('PNG export coming soon')}
           onClose={() => setPageSorterOpen(false)}
         />
       )}

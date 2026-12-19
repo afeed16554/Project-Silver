@@ -13,7 +13,7 @@ export const DEFAULT_STYLUS_SETTINGS: StylusSettings = {
   preferredProfile: 'auto',
   palmRejectionMode: 'balanced',
   palmRejectionSensitivity: 60,
-  fingerDrawing: true,
+  fingerDrawing: false,
   fingerNavigation: true,
   pressureSensitivity: 55,
   pressureCurve: 'linear',

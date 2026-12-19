@@ -314,22 +314,31 @@ export function MoreMenuPopover({
           >
             ← Back
           </button>
+          <button
+            type="button"
+            onClick={() => {
+              onExport('pdf');
+              onClose();
+            }}
+            className="w-full px-gutter-md py-gutter-sm rounded-sm font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center justify-between transition-colors"
+          >
+            <span>Export PDF (all pages)</span>
+            <span className="font-mono text-label-md text-ink-blue">PDF</span>
+          </button>
           {[
-            { id: 'pdf' as const, label: 'Export PDF (all pages)' },
-            { id: 'png' as const, label: 'Export current page PNG' },
-            { id: 'md' as const, label: 'Export Markdown (.md)' },
+            { id: 'png' as const, label: 'Current page PNG' },
+            { id: 'md' as const, label: 'Markdown (.md)' },
             { id: 'json' as const, label: 'Backup JSON (.json)' },
           ].map((opt) => (
             <button
               key={opt.id}
               type="button"
-              onClick={() => {
-                onExport(opt.id);
-                onClose();
-              }}
-              className="w-full text-left px-gutter-md py-gutter-sm rounded-sm font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest"
+              disabled
+              aria-disabled="true"
+              className="w-full px-gutter-md py-gutter-sm rounded-sm font-body text-body-md text-dark-on-surface-variant/60 flex items-center justify-between cursor-not-allowed"
             >
-              {opt.label}
+              <span>{opt.label}</span>
+              <span className="font-mono text-[11px] text-dark-on-surface-variant/60">Coming soon</span>
             </button>
           ))}
         </div>
@@ -694,13 +703,12 @@ export function PageSorterDrawer({
           </div>
           <button
             type="button"
-            onClick={() => {
-              onExportPagePng(menuPageIdx);
-              setMenuPageIdx(null);
-            }}
-            className="w-full text-left px-gutter-md py-gutter-xs rounded-sm font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest"
+            disabled
+            aria-disabled="true"
+            className="w-full px-gutter-md py-gutter-xs rounded-sm font-body text-body-md text-dark-on-surface-variant/60 flex items-center justify-between cursor-not-allowed"
           >
-            Save as PNG
+            <span>Save as PNG</span>
+            <span className="font-mono text-[11px] text-dark-on-surface-variant/60">Coming soon</span>
           </button>
           <button
             type="button"

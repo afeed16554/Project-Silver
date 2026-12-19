@@ -3,7 +3,15 @@ name: Build Android APK
 on:
   push:
     branches: [main, master]
+    tags: ['v*']
   workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-apk-release
+  cancel-in-progress: true
 
 jobs:
   build-apk:
@@ -80,10 +88,61 @@ jobs:
         working-directory: android
         run: ./gradlew assembleDebug --no-daemon --stacktrace
 
+      - name: Prepare APK file
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK_SRC="android/app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -s "$APK_SRC" ]; then
+            echo "::error::Built APK not found or empty at $APK_SRC"
+            exit 1
+          fi
+          cp "$APK_SRC" NoteAndStylus.apk
+          ls -lh NoteAndStylus.apk
+
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
           name: NoteAndStylus-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: NoteAndStylus.apk
           if-no-files-found: error
           retention-days: 30
+
+      - name: Publish APK to GitHub Releases
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          SHORT_SHA="$(printf '%s' "$GITHUB_SHA" | cut -c1-7)"
+          BUILD_DATE="$(date -u '+%Y-%m-%d %H:%M UTC')"
+
+          if [ "${GITHUB_REF_TYPE:-branch}" = "tag" ]; then
+            TAG="$GITHUB_REF_NAME"
+            TITLE="Note & Stylus ${GITHUB_REF_NAME}"
+            ASSET_NAME="NoteAndStylus-${GITHUB_REF_NAME}.apk"
+          else
+            TAG="latest"
+            TITLE="Note & Stylus — Latest Android Build"
+            ASSET_NAME="NoteAndStylus.apk"
+          fi
+
+          if [ "$ASSET_NAME" != "NoteAndStylus.apk" ]; then
+            cp NoteAndStylus.apk "$ASSET_NAME"
+          fi
+          NOTES="$(printf 'Direct Android APK download (no unzip needed).\n\n1. Tap **%s** below to download.\n2. Open the downloaded file on your Android tablet.\n3. Allow *Install unknown apps* if prompted, then tap **Install**.\n\n- **Commit:** `%s`\n- **Built:** %s\n- **Note:** Debug-signed build for testing and sideloading.\n' "$ASSET_NAME" "$SHORT_SHA" "$BUILD_DATE")"
+
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Updating existing release '$TAG'..."
+            gh release upload "$TAG" "$ASSET_NAME" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes "$NOTES" --latest
+          else
+            echo "Creating release '$TAG'..."
+            if [ "${GITHUB_REF_TYPE:-branch}" = "tag" ]; then
+              gh release create "$TAG" "$ASSET_NAME" --title "$TITLE" --notes "$NOTES" --latest
+            else
+              gh release create "$TAG" "$ASSET_NAME" --target "$GITHUB_SHA" --title "$TITLE" --notes "$NOTES" --latest
+            fi
+          fi

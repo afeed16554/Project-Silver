@@ -8,9 +8,11 @@ export interface ProcessedPressure {
 
 export class PressureProcessor {
   private lastSmoothed = 0.5;
+  private hasSample = false;
 
   reset(): void {
     this.lastSmoothed = 0.5;
+    this.hasSample = false;
   }
 
   process(
@@ -44,8 +46,15 @@ export class PressureProcessor {
         break;
     }
 
-    // Light exponential smoothing to suppress sensor jitter
-    this.lastSmoothed = this.lastSmoothed * 0.25 + p * 0.75;
+    // Seed directly on the first sample to prevent thick start-of-stroke blobs,
+    // then apply gentle exponential smoothing to suppress digitizer noise.
+    if (!this.hasSample) {
+      this.lastSmoothed = p;
+      this.hasSample = true;
+    } else {
+      this.lastSmoothed = this.lastSmoothed * 0.42 + p * 0.58;
+    }
+
     return {
       raw: clampedRaw,
       value: Math.max(0.05, Math.min(1, this.lastSmoothed)),

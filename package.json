@@ -9,7 +9,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "android:sync": "npm run build && rm -rf dist/assets/aistudio && npx cap sync android",
+    "android:sync": "npm run build && node -e \"require('node:fs').rmSync('dist/assets/aistudio',{recursive:true,force:true})\" && npx cap sync android",
     "android:open": "npx cap open android"
   },
   "dependencies": {

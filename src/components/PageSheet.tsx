@@ -1,0 +1,898 @@
+import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
+import { FileText, Mic, Plus, StickyNote, Trash2, X } from 'lucide-react';
+import { COVER_PALETTES, PAGE_BACKGROUND_STYLES } from '../data/seed';
+import {
+  getSelectionBounds,
+  pointHitsStroke,
+  pointInPolygon,
+  StrokeRenderer,
+} from '../engine/stylus/StrokeRenderer';
+import { StylusInputManager } from '../engine/stylus/StylusInputManager';
+import { stripHtmlToExcerpt } from '../store/useWorkspaceStore';
+import type {
+  DrawingTool,
+  EditorMode,
+  EraserBehavior,
+  NormalizedInputPoint,
+  NoteItem,
+  NotePage,
+  PageBackgroundId,
+  PageTemplate,
+  PenType,
+  ShapeKind,
+  Stroke,
+  StrokePoint,
+  StylusSettings,
+} from '../types';
+import { StickerIcon } from './NoteThumbnail';
+
+export interface PageSheetHandle {
+  undo: () => void;
+  redo: () => void;
+  deleteSelectedStrokes: () => boolean;
+  getTypingEl: () => HTMLDivElement | null;
+  getRootEl: () => HTMLElement | null;
+}
+
+interface PageSheetProps {
+  note: NoteItem;
+  page: NotePage;
+  pageIndex: number;
+  totalPages: number;
+  isActive: boolean;
+  mode: EditorMode;
+  drawingTool: DrawingTool;
+  penType: PenType;
+  shapeKind: ShapeKind;
+  currentColor: string;
+  strokeWidth: number;
+  strokeOpacity: number;
+  straightenLines: boolean;
+  canvasLocked: boolean;
+  inkLayerVisible: boolean;
+  fontFamily: string;
+  fontSize: number;
+  lineHeight: number;
+  stylusSettings: StylusSettings;
+  saveStatus: 'idle' | 'saving' | 'saved' | 'error';
+  attachmentUrls: Map<string, string>;
+  onActivatePage: (index: number) => void;
+  onUpdateNote: (noteId: string, updater: (n: NoteItem) => NoteItem) => void;
+  onRemoveAttachment: (pageIndex: number, attId: string) => void;
+  onSwitchMode: (mode: EditorMode) => void;
+  onBarrelUndo: () => void;
+  onAddPage: () => void;
+  onDrawingStateChange: (isDrawing: boolean) => void;
+  onToast: (msg: string) => void;
+  onRegisterHandle: (pageId: string, handle: PageSheetHandle | null) => void;
+}
+
+function getTemplateStyle(tpl: PageTemplate, isLight: boolean): React.CSSProperties | undefined {
+  const line = isLight ? 'rgba(68, 71, 73, 0.16)' : 'rgba(142, 145, 147, 0.16)';
+  const strong = isLight ? 'rgba(68, 71, 73, 0.28)' : 'rgba(142, 145, 147, 0.28)';
+  if (tpl === 'lined' || tpl === 'lined-narrow' || tpl === 'lined-wide' || tpl === 'journal') {
+    const gap = tpl === 'lined-narrow' ? '22px' : tpl === 'lined-wide' ? '40px' : '30px';
+    return {
+      backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent calc(${gap} - 1px), ${line} ${gap})`,
+    };
+  }
+  if (tpl === 'grid' || tpl === 'grid-narrow' || tpl === 'storyboard') {
+    const size = tpl === 'grid-narrow' ? '20px' : tpl === 'storyboard' ? '140px' : '32px';
+    return {
+      backgroundImage: `linear-gradient(to right, ${line} 1px, transparent 1px), linear-gradient(to bottom, ${line} 1px, transparent 1px)`,
+      backgroundSize: `${size} ${size}`,
+    };
+  }
+  if (tpl === 'dot-grid') {
+    return {
+      backgroundImage: `radial-gradient(${strong} 1.2px, transparent 1.2px)`,
+      backgroundSize: '24px 24px',
+    };
+  }
+  if (tpl === 'cornell') {
+    return {
+      backgroundImage: `linear-gradient(to right, transparent 0, transparent 26%, ${strong} 26%, ${strong} calc(26% + 1px), transparent calc(26% + 1px)), repeating-linear-gradient(to bottom, transparent 0, transparent 29px, ${line} 30px)`,
+    };
+  }
+  if (tpl === 'planner' || tpl === 'checklist') {
+    return {
+      backgroundImage: `repeating-linear-gradient(to bottom, transparent 0, transparent 35px, ${line} 36px)`,
+    };
+  }
+  return undefined;
+}
+
+function PageSheetInner({
+  note,
+  page,
+  pageIndex,
+  totalPages,
+  isActive,
+  mode,
+  drawingTool,
+  penType,
+  shapeKind,
+  currentColor,
+  strokeWidth,
+  strokeOpacity,
+  straightenLines,
+  canvasLocked,
+  inkLayerVisible,
+  fontFamily,
+  fontSize,
+  lineHeight,
+  stylusSettings,
+  saveStatus,
+  attachmentUrls,
+  onActivatePage,
+  onUpdateNote,
+  onRemoveAttachment,
+  onSwitchMode,
+  onBarrelUndo,
+  onAddPage,
+  onDrawingStateChange,
+  onToast,
+  onRegisterHandle,
+}: PageSheetProps) {
+  const sheetRef = useRef<HTMLElement | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const typingRef = useRef<HTMLDivElement | null>(null);
+
+  const inputMgrRef = useRef(new StylusInputManager());
+  const rendererRef = useRef(new StrokeRenderer());
+
+  const strokesRef = useRef<Stroke[]>(page.strokes);
+  const undoStackRef = useRef<Stroke[][]>([]);
+  const redoStackRef = useRef<Stroke[][]>([]);
+  const activeStrokeRef = useRef<Stroke | null>(null);
+  const lassoPathRef = useRef<StrokePoint[]>([]);
+  const selectedIdsRef = useRef<Set<string>>(new Set());
+  const dragModeRef = useRef<'none' | 'move' | 'resize'>('none');
+  const lastDragPtRef = useRef<{ x: number; y: number } | null>(null);
+  const hoverPtRef = useRef<NormalizedInputPoint | null>(null);
+  const eraserActiveRef = useRef(false);
+  const isDrawingRef = useRef(false);
+
+  const redrawCanvas = useCallback(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const cssW = canvas.width / dpr;
+    const cssH = canvas.height / dpr;
+    ctx.save();
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    rendererRef.current.renderScene(ctx, cssW, cssH, strokesRef.current, {
+      selectedIds: selectedIdsRef.current,
+      lassoPath: lassoPathRef.current,
+      hoverPoint: hoverPtRef.current,
+      hoverColor: drawingTool === 'eraser' ? '#EF4444' : currentColor,
+      hoverWidth: strokeWidth,
+      showHover: stylusSettings.hoverPreview && mode === 'stylus' && isActive,
+    });
+    ctx.restore();
+  }, [currentColor, drawingTool, isActive, mode, strokeWidth, stylusSettings.hoverPreview]);
+
+  // Sync external stroke changes (e.g., page reset or reload) without disturbing active strokes
+  useEffect(() => {
+    if (!isDrawingRef.current && page.strokes !== strokesRef.current) {
+      strokesRef.current = page.strokes;
+      redrawCanvas();
+    }
+  }, [page.strokes, redrawCanvas]);
+
+  // Sync typing HTML when unfocused or changed externally
+  useEffect(() => {
+    const el = typingRef.current;
+    if (!el) return;
+    if (document.activeElement !== el && el.innerHTML !== page.html) {
+      el.innerHTML = page.html;
+    }
+  }, [page.html, page.id]);
+
+  // Resize DPR-aware canvas to match sheet dimensions
+  useEffect(() => {
+    const resize = () => {
+      const canvas = canvasRef.current;
+      const sheet = sheetRef.current;
+      if (!canvas || !sheet) return;
+      const rect = sheet.getBoundingClientRect();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const nextW = Math.max(1, Math.round(rect.width * dpr));
+      const nextH = Math.max(1, Math.round(rect.height * dpr));
+      if (canvas.width === nextW && canvas.height === nextH) return;
+      canvas.width = nextW;
+      canvas.height = nextH;
+      redrawCanvas();
+    };
+    resize();
+    window.addEventListener('resize', resize);
+    const ro = new ResizeObserver(resize);
+    if (sheetRef.current) ro.observe(sheetRef.current);
+    return () => {
+      window.removeEventListener('resize', resize);
+      ro.disconnect();
+    };
+  }, [redrawCanvas, note.scrollDirection, page.id]);
+
+  const commitStrokes = useCallback(
+    (nextStrokes: Stroke[]) => {
+      strokesRef.current = nextStrokes;
+      onUpdateNote(note.id, (prev) => ({
+        ...prev,
+        mode: prev.mode.includes('Stylus') ? prev.mode : 'Typing + Stylus',
+        pages: prev.pages.map((p, i) => (i === pageIndex ? { ...p, strokes: nextStrokes } : p)),
+      }));
+    },
+    [note.id, onUpdateNote, pageIndex],
+  );
+
+  const pushUndoSnapshot = useCallback(() => {
+    undoStackRef.current.push(JSON.parse(JSON.stringify(strokesRef.current)));
+    if (undoStackRef.current.length > 60) undoStackRef.current.shift();
+    redoStackRef.current = [];
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    const prev = undoStackRef.current.pop();
+    if (!prev) return;
+    redoStackRef.current.push(JSON.parse(JSON.stringify(strokesRef.current)));
+    commitStrokes(prev);
+    redrawCanvas();
+  }, [commitStrokes, redrawCanvas]);
+
+  const handleRedo = useCallback(() => {
+    const next = redoStackRef.current.pop();
+    if (!next) return;
+    undoStackRef.current.push(JSON.parse(JSON.stringify(strokesRef.current)));
+    commitStrokes(next);
+    redrawCanvas();
+  }, [commitStrokes, redrawCanvas]);
+
+  const deleteSelectedStrokes = useCallback(() => {
+    if (selectedIdsRef.current.size === 0) return false;
+    pushUndoSnapshot();
+    const filtered = strokesRef.current.filter((s) => !selectedIdsRef.current.has(s.id));
+    selectedIdsRef.current.clear();
+    commitStrokes(filtered);
+    redrawCanvas();
+    return true;
+  }, [commitStrokes, pushUndoSnapshot, redrawCanvas]);
+
+  useEffect(() => {
+    onRegisterHandle(page.id, {
+      undo: handleUndo,
+      redo: handleRedo,
+      deleteSelectedStrokes,
+      getTypingEl: () => typingRef.current,
+      getRootEl: () => sheetRef.current,
+    });
+    return () => onRegisterHandle(page.id, null);
+  }, [deleteSelectedStrokes, handleRedo, handleUndo, onRegisterHandle, page.id]);
+
+  const eraseAtPoint = useCallback(
+    (x: number, y: number) => {
+      const behavior: EraserBehavior = stylusSettings.eraserBehavior;
+      const radius = Math.max(12, strokeWidth * 2.5);
+      if (behavior === 'stroke') {
+        const next = strokesRef.current.filter((s) => !pointHitsStroke(x, y, s, radius));
+        if (next.length !== strokesRef.current.length) {
+          commitStrokes(next);
+          redrawCanvas();
+        }
+      } else {
+        let changed = false;
+        const result: Stroke[] = [];
+        for (const s of strokesRef.current) {
+          let currentPts: StrokePoint[] = [];
+          for (const p of s.points) {
+            if (Math.hypot(p.x - x, p.y - y) <= radius) {
+              changed = true;
+              if (currentPts.length >= 2) {
+                result.push({
+                  ...s,
+                  id: `${s.id}-${Math.random().toString(36).slice(2, 6)}`,
+                  points: currentPts,
+                });
+              }
+              currentPts = [];
+            } else {
+              currentPts.push(p);
+            }
+          }
+          if (currentPts.length >= 2) {
+            result.push({ ...s, points: currentPts });
+          } else if (currentPts.length === 1 && !changed) {
+            result.push(s);
+          }
+        }
+        if (changed) {
+          commitStrokes(result);
+          redrawCanvas();
+        }
+      }
+    },
+    [commitStrokes, redrawCanvas, strokeWidth, stylusSettings.eraserBehavior],
+  );
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (mode !== 'stylus' || canvasLocked || !inkLayerVisible) return;
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    onActivatePage(pageIndex);
+
+    const bounds = canvas.getBoundingClientRect();
+    const mergedSettings: StylusSettings = {
+      ...stylusSettings,
+      fingerDrawing: note.fingerDrawing && stylusSettings.fingerDrawing,
+    };
+
+    const bundle = inputMgrRef.current.normalizeEvent(
+      e.nativeEvent,
+      'down',
+      bounds,
+      mergedSettings,
+      false,
+    );
+    const pt = bundle.points[0];
+    if (!pt || !bundle.decision.allowDraw) {
+      return;
+    }
+
+    canvas.setPointerCapture(e.pointerId);
+
+    if (pt.isBarrelButton && !pt.isEraserButton) {
+      if (stylusSettings.buttonShortcut === 'undo') {
+        onBarrelUndo();
+        return;
+      }
+      if (stylusSettings.buttonShortcut === 'toggle-mode') {
+        onSwitchMode('typing');
+        return;
+      }
+    }
+
+    const effectiveEraser =
+      drawingTool === 'eraser' ||
+      pt.isEraserButton ||
+      (pt.isBarrelButton && stylusSettings.buttonShortcut === 'eraser');
+
+    if (effectiveEraser) {
+      pushUndoSnapshot();
+      eraserActiveRef.current = true;
+      isDrawingRef.current = true;
+      onDrawingStateChange(true);
+      eraseAtPoint(pt.x, pt.y);
+      return;
+    }
+
+    if (drawingTool === 'lasso') {
+      if (selectedIdsRef.current.size > 0) {
+        const box = getSelectionBounds(strokesRef.current, selectedIdsRef.current);
+        if (box) {
+          if (Math.hypot(pt.x - box.maxX, pt.y - box.maxY) <= 14) {
+            pushUndoSnapshot();
+            dragModeRef.current = 'resize';
+            lastDragPtRef.current = { x: pt.x, y: pt.y };
+            isDrawingRef.current = true;
+            onDrawingStateChange(true);
+            return;
+          }
+          if (pt.x >= box.minX && pt.x <= box.maxX && pt.y >= box.minY && pt.y <= box.maxY) {
+            pushUndoSnapshot();
+            dragModeRef.current = 'move';
+            lastDragPtRef.current = { x: pt.x, y: pt.y };
+            isDrawingRef.current = true;
+            onDrawingStateChange(true);
+            return;
+          }
+        }
+      }
+      selectedIdsRef.current.clear();
+      lassoPathRef.current = [{ x: pt.x, y: pt.y }];
+      isDrawingRef.current = true;
+      onDrawingStateChange(true);
+      redrawCanvas();
+      return;
+    }
+
+    pushUndoSnapshot();
+    isDrawingRef.current = true;
+    onDrawingStateChange(true);
+    const strokeTool: Stroke['tool'] =
+      drawingTool === 'shape'
+        ? 'shape'
+        : drawingTool === 'highlighter'
+          ? 'highlighter'
+          : drawingTool === 'fineliner'
+            ? 'fineliner'
+            : 'pen';
+
+    const newStroke: Stroke = {
+      id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      color: currentColor,
+      tool: strokeTool,
+      penType: strokeTool === 'pen' ? penType : strokeTool === 'fineliner' ? 'fineliner' : undefined,
+      shapeKind: strokeTool === 'shape' ? shapeKind : undefined,
+      width: strokeWidth,
+      opacity: strokeOpacity,
+      points: [
+        {
+          x: pt.x,
+          y: pt.y,
+          p: pt.pressure,
+          tiltX: pt.tiltX,
+          tiltY: pt.tiltY,
+          twist: pt.twist,
+          t: pt.timestamp,
+        },
+      ],
+    };
+
+    activeStrokeRef.current = newStroke;
+    strokesRef.current = [...strokesRef.current, newStroke];
+    redrawCanvas();
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const bounds = canvas.getBoundingClientRect();
+
+    const phase = isDrawingRef.current ? 'move' : 'hover';
+    const bundle = inputMgrRef.current.normalizeEvent(
+      e.nativeEvent,
+      phase,
+      bounds,
+      stylusSettings,
+      true,
+    );
+    const lastPt = bundle.points[bundle.points.length - 1];
+    hoverPtRef.current = lastPt ?? null;
+
+    if (!isDrawingRef.current) {
+      if (stylusSettings.hoverPreview && mode === 'stylus' && isActive) redrawCanvas();
+      return;
+    }
+
+    if (eraserActiveRef.current) {
+      for (const p of bundle.points) eraseAtPoint(p.x, p.y);
+      return;
+    }
+
+    if (drawingTool === 'lasso' && lastPt) {
+      if (dragModeRef.current === 'move' && lastDragPtRef.current) {
+        const dx = lastPt.x - lastDragPtRef.current.x;
+        const dy = lastPt.y - lastDragPtRef.current.y;
+        strokesRef.current = strokesRef.current.map((s) =>
+          selectedIdsRef.current.has(s.id)
+            ? { ...s, points: s.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy })) }
+            : s,
+        );
+        lastDragPtRef.current = { x: lastPt.x, y: lastPt.y };
+        redrawCanvas();
+        return;
+      }
+      if (dragModeRef.current === 'resize' && lastDragPtRef.current) {
+        const box = getSelectionBounds(strokesRef.current, selectedIdsRef.current);
+        if (box) {
+          const curW = Math.max(20, box.maxX - box.minX);
+          const curH = Math.max(20, box.maxY - box.minY);
+          const scaleX = Math.max(0.5, (lastPt.x - box.minX) / curW);
+          const scaleY = Math.max(0.5, (lastPt.y - box.minY) / curH);
+          const scale = (scaleX + scaleY) / 2;
+          strokesRef.current = strokesRef.current.map((s) =>
+            selectedIdsRef.current.has(s.id)
+              ? {
+                  ...s,
+                  points: s.points.map((p) => ({
+                    ...p,
+                    x: box.minX + (p.x - box.minX) * scale,
+                    y: box.minY + (p.y - box.minY) * scale,
+                  })),
+                }
+              : s,
+          );
+          lastDragPtRef.current = { x: lastPt.x, y: lastPt.y };
+          redrawCanvas();
+        }
+        return;
+      }
+      lassoPathRef.current.push({ x: lastPt.x, y: lastPt.y });
+      redrawCanvas();
+      return;
+    }
+
+    if (activeStrokeRef.current) {
+      if (activeStrokeRef.current.tool === 'shape' && lastPt) {
+        activeStrokeRef.current.points = [
+          activeStrokeRef.current.points[0],
+          { x: lastPt.x, y: lastPt.y, p: lastPt.pressure },
+        ];
+      } else {
+        for (const p of bundle.points) {
+          activeStrokeRef.current.points.push({
+            x: p.x,
+            y: p.y,
+            p: p.pressure,
+            tiltX: p.tiltX,
+            tiltY: p.tiltY,
+            twist: p.twist,
+            t: p.timestamp,
+          });
+        }
+      }
+      redrawCanvas();
+    }
+  };
+
+  const finishPointer = (pointerId: number, cancelled = false) => {
+    inputMgrRef.current.palmRejection.releasePointer(pointerId);
+    if (cancelled) {
+      inputMgrRef.current.palmRejection.cancelAll();
+    }
+    if (!isDrawingRef.current) return;
+    isDrawingRef.current = false;
+    onDrawingStateChange(false);
+
+    if (eraserActiveRef.current) {
+      eraserActiveRef.current = false;
+      redrawCanvas();
+      return;
+    }
+
+    if (drawingTool === 'lasso') {
+      if (dragModeRef.current !== 'none') {
+        dragModeRef.current = 'none';
+        lastDragPtRef.current = null;
+        commitStrokes([...strokesRef.current]);
+        redrawCanvas();
+        return;
+      }
+      const poly = lassoPathRef.current;
+      if (poly.length > 3) {
+        const hits = new Set<string>();
+        for (const s of strokesRef.current) {
+          if (s.points.some((p) => pointInPolygon(p.x, p.y, poly))) {
+            hits.add(s.id);
+          }
+        }
+        selectedIdsRef.current = hits;
+        if (hits.size > 0) onToast(`Selected ${hits.size} stroke(s) — drag to move`);
+      }
+      lassoPathRef.current = [];
+      redrawCanvas();
+      return;
+    }
+
+    if (activeStrokeRef.current) {
+      const s = activeStrokeRef.current;
+      if (straightenLines && s.tool !== 'shape' && s.points.length > 2) {
+        const first = s.points[0];
+        const last = s.points[s.points.length - 1];
+        s.points = [first, last];
+        s.straightened = true;
+      }
+      activeStrokeRef.current = null;
+      commitStrokes([...strokesRef.current]);
+      redrawCanvas();
+    }
+  };
+
+  const saveTypingHtml = useCallback(() => {
+    const el = typingRef.current;
+    if (!el) return;
+    const html = el.innerHTML;
+    onUpdateNote(note.id, (prev) => ({
+      ...prev,
+      excerpt: pageIndex === 0 ? stripHtmlToExcerpt(html) : prev.excerpt,
+      pages: prev.pages.map((p, i) => (i === pageIndex ? { ...p, html } : p)),
+    }));
+  }, [note.id, onUpdateNote, pageIndex]);
+
+  const bgId: PageBackgroundId = page.background ?? note.pageBackground;
+  const bgMeta = PAGE_BACKGROUND_STYLES[bgId] ?? PAGE_BACKGROUND_STYLES.transparent;
+  const effectiveTemplate: PageTemplate = page.template ?? note.pageTemplate;
+  const templateStyle = useMemo(
+    () => getTemplateStyle(effectiveTemplate, bgMeta.isLight),
+    [effectiveTemplate, bgMeta.isLight],
+  );
+  const coverPal = COVER_PALETTES[note.cover.palette] ?? COVER_PALETTES.cobalt;
+
+  // Let finger swipes scroll smoothly between pages unless finger drawing is explicitly enabled
+  const allowFingerDraw = note.fingerDrawing && stylusSettings.fingerDrawing;
+  const canvasTouchClass =
+    mode === 'stylus' && !canvasLocked && allowFingerDraw
+      ? 'touch-none'
+      : note.scrollDirection === 'horizontal'
+        ? 'touch-pan-x'
+        : 'touch-pan-y';
+
+  return (
+    <article
+      ref={sheetRef}
+      data-page-index={pageIndex}
+      aria-label={`Page ${pageIndex + 1} of ${totalPages}`}
+      onPointerDown={() => onActivatePage(pageIndex)}
+      className={`w-full relative rounded-xl ${bgMeta.bgClass} ${bgMeta.textClass} border overflow-hidden min-h-[680px] sm:min-h-[760px] shadow-md transition-[border-color] duration-150 ${
+        isActive ? 'border-dark-outline-variant/80' : 'border-dark-outline-variant/45'
+      } ${note.scrollDirection === 'horizontal' ? 'shrink-0 snap-center' : ''} ${
+        note.adjustDarkMode && bgMeta.isLight ? 'invert-[0.88] hue-rotate-180' : ''
+      }`}
+      style={{ ...templateStyle, contain: 'layout paint' }}
+    >
+      {/* Optional Cover Banner on Page 1 */}
+      {note.cover.enabled && pageIndex === 0 && (
+        <div
+          className="h-14 w-full flex items-center justify-between px-gutter-lg"
+          style={{ backgroundColor: coverPal.accent }}
+        >
+          <span className="font-label text-label-md text-dark-primary/90">{note.title}</span>
+          {note.cover.sticker !== 'none' && (
+            <div className="w-11 h-7 rounded-full bg-dark-primary/95 flex items-center justify-center">
+              <StickerIcon id={note.cover.sticker} className="w-4 h-4 text-ink-red" />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Title Bar on Page 1 (subtle compact page label on subsequent pages) */}
+      <div className="relative z-20 flex items-center justify-between gap-gutter-md px-gutter-xl pt-gutter-lg pb-gutter-xs pointer-events-auto">
+        {pageIndex === 0 ? (
+          <input
+            type="text"
+            aria-label="Document title"
+            readOnly={mode === 'reading'}
+            value={note.title}
+            onChange={(e) =>
+              onUpdateNote(note.id, (prev) => ({ ...prev, title: e.target.value }))
+            }
+            className="flex-1 bg-transparent border-0 p-0 font-mono text-mono-sm opacity-70 focus:opacity-100 focus:outline-none truncate"
+          />
+        ) : (
+          <span className="font-mono text-label-md opacity-45 truncate">
+            {note.title} · {page.label}
+          </span>
+        )}
+        <div className="flex items-center gap-gutter-sm shrink-0">
+          {pageIndex === 0 && (
+            <span className="font-mono text-label-md opacity-50 tabular-nums">
+              {saveStatus === 'saving' ? 'Saving' : 'Saved'}
+            </span>
+          )}
+          {mode !== 'reading' && pageIndex === 0 && (
+            <button
+              type="button"
+              aria-label="Add new page"
+              title="Add new page"
+              onClick={onAddPage}
+              className="h-7 px-gutter-sm rounded-full bg-dark-surface-container-highest/70 hover:bg-dark-surface-container-highest border border-dark-outline-variant/50 text-dark-primary flex items-center gap-1 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="font-label text-label-sm">Page</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Layer 1: Rich-Text Typing Sheet */}
+      <div
+        ref={typingRef}
+        contentEditable={mode === 'typing'}
+        suppressContentEditableWarning
+        onFocus={() => onActivatePage(pageIndex)}
+        onInput={saveTypingHtml}
+        onClick={(e) => {
+          const target = e.target as HTMLElement;
+          if (target.tagName === 'LI' && target.hasAttribute('data-checked')) {
+            const next = target.getAttribute('data-checked') === 'true' ? 'false' : 'true';
+            target.setAttribute('data-checked', next);
+            saveTypingHtml();
+          }
+        }}
+        style={{
+          fontFamily,
+          fontSize: `${fontSize}px`,
+          lineHeight,
+        }}
+        className="editor-sheet relative z-0 px-gutter-xl py-gutter-md pb-16 max-w-prose flex flex-col gap-gutter-md min-h-[520px] [&_h1]:font-headline [&_h1]:text-headline-lg [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:font-headline [&_h2]:text-headline-md [&_h2]:font-semibold [&_h2]:mt-3 [&_h2]:mb-1 [&_h3]:font-headline [&_h3]:text-title-md [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li[data-checked]]:list-none [&_li[data-checked]]:-ml-5 [&_li[data-checked]]:cursor-pointer [&_li[data-checked=true]]:before:content-['☑_'] [&_li[data-checked=false]]:before:content-['☐_'] [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-dark-outline-variant/60 [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_td]:border [&_td]:border-dark-outline-variant/60 [&_td]:px-3 [&_td]:py-1.5 [&_a]:text-ink-blue [&_a]:underline"
+      />
+
+      {/* IndexedDB Attachments Rendered Inline */}
+      {page.attachments.length > 0 && (
+        <div className="relative z-20 px-gutter-xl pb-12 flex flex-wrap gap-gutter-md">
+          {page.attachments.map((att) => {
+            const url = attachmentUrls.get(att.id);
+            return (
+              <div
+                key={att.id}
+                className="rounded-lg bg-dark-surface-container/80 border border-dark-outline-variant/60 p-gutter-sm flex flex-col gap-gutter-xs max-w-xs"
+              >
+                <div className="flex items-center justify-between gap-gutter-sm">
+                  <span className="font-label text-label-md text-dark-primary truncate flex items-center gap-1">
+                    {att.kind === 'pdf' && (
+                      <FileText className="w-3.5 h-3.5 text-ink-red" aria-hidden="true" />
+                    )}
+                    {(att.kind === 'audio' || att.kind === 'recording') && (
+                      <Mic className="w-3.5 h-3.5 text-ink-blue" aria-hidden="true" />
+                    )}
+                    {att.name}
+                  </span>
+                  {mode !== 'reading' && (
+                    <button
+                      type="button"
+                      aria-label={`Remove ${att.name}`}
+                      onClick={() => onRemoveAttachment(pageIndex, att.id)}
+                      className="text-dark-on-surface-variant hover:text-ink-red"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
+                {url && (att.kind === 'image' || att.kind === 'scan') && (
+                  <img
+                    src={url}
+                    alt={att.name}
+                    className="rounded-sm max-h-56 object-contain"
+                  />
+                )}
+                {url && (att.kind === 'audio' || att.kind === 'recording') && (
+                  <audio controls src={url} className="w-56 h-8" />
+                )}
+                {url && att.kind === 'pdf' && (
+                  <a
+                    href={url}
+                    download={att.name}
+                    className="font-label text-label-md text-ink-blue underline"
+                  >
+                    Download PDF ({Math.round(att.size / 1024)} KB)
+                  </a>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Interactive Sticky Notes */}
+      {page.stickyNotes.map((st) => (
+        <div
+          key={st.id}
+          style={{ left: st.x, top: st.y, backgroundColor: st.color }}
+          className="absolute z-20 w-48 rounded-md p-gutter-sm shadow-xl text-light-on-surface flex flex-col gap-1"
+        >
+          <div className="flex items-center justify-between">
+            <StickyNote className="w-3.5 h-3.5 opacity-65" aria-hidden="true" />
+            {mode !== 'reading' && (
+              <button
+                type="button"
+                aria-label="Delete sticky note"
+                onClick={() =>
+                  onUpdateNote(note.id, (prev) => ({
+                    ...prev,
+                    pages: prev.pages.map((p, i) =>
+                      i === pageIndex
+                        ? { ...p, stickyNotes: p.stickyNotes.filter((x) => x.id !== st.id) }
+                        : p,
+                    ),
+                  }))
+                }
+                className="opacity-65 hover:opacity-100"
+              >
+                <X className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+          <textarea
+            readOnly={mode === 'reading'}
+            value={st.text}
+            onFocus={() => onActivatePage(pageIndex)}
+            onChange={(e) =>
+              onUpdateNote(note.id, (prev) => ({
+                ...prev,
+                pages: prev.pages.map((p, i) =>
+                  i === pageIndex
+                    ? {
+                        ...p,
+                        stickyNotes: p.stickyNotes.map((x) =>
+                          x.id === st.id ? { ...x, text: e.target.value } : x,
+                        ),
+                      }
+                    : p,
+                ),
+              }))
+            }
+            rows={3}
+            className="w-full bg-transparent border-0 p-0 text-body-md resize-none focus:outline-none"
+          />
+        </div>
+      ))}
+
+      {/* Editable Floating Text Boxes */}
+      {page.textBoxes.map((tb) => (
+        <div
+          key={tb.id}
+          style={{ left: tb.x, top: tb.y, width: tb.width }}
+          className="absolute z-20 rounded-sm border border-dashed border-dark-outline bg-dark-surface-container/60 backdrop-blur-sm p-gutter-xs flex flex-col gap-1"
+        >
+          {mode !== 'reading' && (
+            <div className="flex justify-end">
+              <button
+                type="button"
+                aria-label="Delete text box"
+                onClick={() =>
+                  onUpdateNote(note.id, (prev) => ({
+                    ...prev,
+                    pages: prev.pages.map((p, i) =>
+                      i === pageIndex
+                        ? { ...p, textBoxes: p.textBoxes.filter((x) => x.id !== tb.id) }
+                        : p,
+                    ),
+                  }))
+                }
+                className="text-dark-on-surface-variant hover:text-ink-red"
+              >
+                <X className="w-3 h-3" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+          <textarea
+            readOnly={mode === 'reading'}
+            value={tb.text}
+            onFocus={() => onActivatePage(pageIndex)}
+            onChange={(e) =>
+              onUpdateNote(note.id, (prev) => ({
+                ...prev,
+                pages: prev.pages.map((p, i) =>
+                  i === pageIndex
+                    ? {
+                        ...p,
+                        textBoxes: p.textBoxes.map((x) =>
+                          x.id === tb.id ? { ...x, text: e.target.value } : x,
+                        ),
+                      }
+                    : p,
+                ),
+              }))
+            }
+            rows={2}
+            className="w-full bg-transparent border-0 p-1 text-body-md text-dark-primary resize focus:outline-none"
+          />
+        </div>
+      ))}
+
+      {/* Layer 2: Universal Multi-Brand Stylus Ink Canvas */}
+      <canvas
+        ref={canvasRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={(e) => finishPointer(e.pointerId, false)}
+        onPointerCancel={(e) => finishPointer(e.pointerId, true)}
+        onPointerLeave={() => {
+          hoverPtRef.current = null;
+          redrawCanvas();
+        }}
+        className={`absolute inset-0 w-full h-full z-10 ${canvasTouchClass} ${
+          inkLayerVisible ? 'opacity-100' : 'opacity-0'
+        } ${
+          mode === 'stylus' && !canvasLocked
+            ? drawingTool === 'lasso'
+              ? 'cursor-default'
+              : 'cursor-crosshair'
+            : 'pointer-events-none'
+        }`}
+      />
+
+      {/* Minimal Samsung Notes-style Page Counter (bottom-right) */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none select-none absolute bottom-3 right-4 z-20 font-mono text-label-md tabular-nums opacity-45"
+      >
+        {pageIndex + 1}/{totalPages}
+      </span>
+    </article>
+  );
+}
+
+export const PageSheet = memo(PageSheetInner);

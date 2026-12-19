@@ -1,0 +1,6 @@
+{
+  "name": "Note & Stylus",
+  "description": "A frosted-glass workspace for rich-text typing, freehand stylus annotation, multi-page notes, and organized folders.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

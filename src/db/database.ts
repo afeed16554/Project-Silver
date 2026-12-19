@@ -1,0 +1,191 @@
+import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
+import { DEFAULT_STYLUS_SETTINGS, INITIAL_FOLDERS, INITIAL_NOTES } from '../data/seed';
+import type {
+  FolderItem,
+  NoteItem,
+  StoredAttachmentRecord,
+  StylusSettings,
+  WorkspaceSnapshot,
+} from '../types';
+
+interface NoteStylusDB extends DBSchema {
+  notes: {
+    key: string;
+    value: NoteItem;
+    indexes: { 'by-updated': number; 'by-folder': string };
+  };
+  folders: {
+    key: string;
+    value: FolderItem;
+  };
+  attachments: {
+    key: string;
+    value: StoredAttachmentRecord;
+    indexes: { 'by-note': string; 'by-page': string };
+  };
+  meta: {
+    key: string;
+    value: unknown;
+  };
+}
+
+const DB_NAME = 'note_and_stylus_db';
+const DB_VERSION = 1;
+
+let dbPromise: Promise<IDBPDatabase<NoteStylusDB>> | null = null;
+
+function getDB(): Promise<IDBPDatabase<NoteStylusDB>> {
+  if (!dbPromise) {
+    dbPromise = openDB<NoteStylusDB>(DB_NAME, DB_VERSION, {
+      upgrade(db, oldVersion) {
+        if (oldVersion < 1) {
+          const noteStore = db.createObjectStore('notes', { keyPath: 'id' });
+          noteStore.createIndex('by-updated', 'updatedAt');
+          noteStore.createIndex('by-folder', 'folderId');
+
+          db.createObjectStore('folders', { keyPath: 'id' });
+
+          const attachStore = db.createObjectStore('attachments', { keyPath: 'id' });
+          attachStore.createIndex('by-note', 'noteId');
+          attachStore.createIndex('by-page', 'pageId');
+
+          db.createObjectStore('meta');
+        }
+      },
+    });
+  }
+  return dbPromise;
+}
+
+function normalizeNote(raw: NoteItem): NoteItem {
+  return {
+    ...raw,
+    tags: Array.isArray(raw.tags) ? raw.tags : [],
+    pages: (raw.pages ?? []).map((p) => ({
+      ...p,
+      strokes: Array.isArray(p.strokes) ? p.strokes : [],
+      attachments: Array.isArray(p.attachments) ? p.attachments : [],
+      stickyNotes: Array.isArray(p.stickyNotes) ? p.stickyNotes : [],
+      textBoxes: Array.isArray(p.textBoxes) ? p.textBoxes : [],
+    })),
+  };
+}
+
+export async function loadWorkspaceFromDB(): Promise<WorkspaceSnapshot> {
+  const db = await getDB();
+  const initialized = await db.get('meta', 'initialized');
+
+  if (!initialized) {
+    const tx = db.transaction(['notes', 'folders', 'meta'], 'readwrite');
+    for (const f of INITIAL_FOLDERS) {
+      await tx.objectStore('folders').put(f);
+    }
+    for (const n of INITIAL_NOTES) {
+      await tx.objectStore('notes').put(n);
+    }
+    await tx.objectStore('meta').put(true, 'initialized');
+    await tx.objectStore('meta').put('doc-1', 'lastOpenedId');
+    await tx.objectStore('meta').put(true, 'darkMode');
+    await tx.objectStore('meta').put(DEFAULT_STYLUS_SETTINGS, 'stylusSettings');
+    await tx.objectStore('meta').put(DB_VERSION, 'schemaVersion');
+    await tx.done;
+
+    return {
+      notes: INITIAL_NOTES,
+      folders: INITIAL_FOLDERS,
+      lastOpenedId: 'doc-1',
+      darkMode: true,
+      stylusSettings: DEFAULT_STYLUS_SETTINGS,
+    };
+  }
+
+  const [notes, folders, lastOpenedId, darkMode, stylusSettings] = await Promise.all([
+    db.getAll('notes'),
+    db.getAll('folders'),
+    db.get('meta', 'lastOpenedId') as Promise<string | null | undefined>,
+    db.get('meta', 'darkMode') as Promise<boolean | undefined>,
+    db.get('meta', 'stylusSettings') as Promise<StylusSettings | undefined>,
+  ]);
+
+  return {
+    notes: notes.map(normalizeNote).sort((a, b) => b.updatedAt - a.updatedAt),
+    folders,
+    lastOpenedId: lastOpenedId ?? notes[0]?.id ?? null,
+    darkMode: darkMode ?? true,
+    stylusSettings: { ...DEFAULT_STYLUS_SETTINGS, ...(stylusSettings ?? {}) },
+  };
+}
+
+export async function saveNoteToDB(note: NoteItem): Promise<void> {
+  const db = await getDB();
+  await db.put('notes', note);
+}
+
+export async function deleteNoteFromDB(noteId: string): Promise<void> {
+  const db = await getDB();
+  const tx = db.transaction(['notes', 'attachments'], 'readwrite');
+  await tx.objectStore('notes').delete(noteId);
+  const attachIdx = tx.objectStore('attachments').index('by-note');
+  const keys = await attachIdx.getAllKeys(noteId);
+  for (const key of keys) {
+    await tx.objectStore('attachments').delete(key);
+  }
+  await tx.done;
+}
+
+export async function saveFolderToDB(folder: FolderItem): Promise<void> {
+  const db = await getDB();
+  await db.put('folders', folder);
+}
+
+export async function saveMetaToDB(key: string, value: unknown): Promise<void> {
+  const db = await getDB();
+  await db.put('meta', value, key);
+}
+
+export async function saveAttachmentToDB(record: StoredAttachmentRecord): Promise<void> {
+  const db = await getDB();
+  await db.put('attachments', record);
+}
+
+export async function getAttachmentFromDB(id: string): Promise<StoredAttachmentRecord | undefined> {
+  const db = await getDB();
+  return db.get('attachments', id);
+}
+
+export async function deleteAttachmentFromDB(id: string): Promise<void> {
+  const db = await getDB();
+  await db.delete('attachments', id);
+}
+
+export async function getAllAttachmentsForNote(noteId: string): Promise<StoredAttachmentRecord[]> {
+  const db = await getDB();
+  return db.getAllFromIndex('attachments', 'by-note', noteId);
+}
+
+export async function resetDatabaseToSeed(): Promise<WorkspaceSnapshot> {
+  const db = await getDB();
+  const tx = db.transaction(['notes', 'folders', 'attachments', 'meta'], 'readwrite');
+  await tx.objectStore('notes').clear();
+  await tx.objectStore('folders').clear();
+  await tx.objectStore('attachments').clear();
+  for (const f of INITIAL_FOLDERS) {
+    await tx.objectStore('folders').put(f);
+  }
+  for (const n of INITIAL_NOTES) {
+    await tx.objectStore('notes').put(n);
+  }
+  await tx.objectStore('meta').put(true, 'initialized');
+  await tx.objectStore('meta').put('doc-1', 'lastOpenedId');
+  await tx.objectStore('meta').put(true, 'darkMode');
+  await tx.objectStore('meta').put(DEFAULT_STYLUS_SETTINGS, 'stylusSettings');
+  await tx.done;
+
+  return {
+    notes: INITIAL_NOTES,
+    folders: INITIAL_FOLDERS,
+    lastOpenedId: 'doc-1',
+    darkMode: true,
+    stylusSettings: DEFAULT_STYLUS_SETTINGS,
+  };
+}

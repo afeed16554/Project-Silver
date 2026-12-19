@@ -1,0 +1,1103 @@
+import { useMemo, useState } from 'react';
+import {
+  ArrowLeft,
+  Bookmark,
+  ChevronDown,
+  Copy,
+  FileText,
+  Folder,
+  FolderInput,
+  FolderPlus,
+  Keyboard,
+  LayoutGrid,
+  Library,
+  Lock,
+  Menu,
+  Moon,
+  MoreVertical,
+  NotebookPen,
+  PenLine,
+  PenTool,
+  Plus,
+  RotateCcw,
+  Rows3,
+  Search,
+  Settings,
+  SquarePen,
+  Star,
+  Sun,
+  Trash2,
+  Type,
+  User,
+  X,
+} from 'lucide-react';
+import type { FolderItem, LibraryCategory, NoteItem, ViewMode } from '../types';
+import { AmbientBackdrop } from './AmbientBackdrop';
+import { NoteThumbnail } from './NoteThumbnail';
+
+interface LibraryWorkspaceProps {
+  notes: NoteItem[];
+  folders: FolderItem[];
+  lastOpenedId: string | null;
+  darkMode: boolean;
+  onOpenNote: (noteId: string) => void;
+  onCreateNote: (type: 'document' | 'notes', mode: 'stylus' | 'typing', folderId?: string) => void;
+  onDuplicateNote: (noteId: string) => void;
+  onDeleteNote: (noteId: string) => void;
+  onRenameNote: (noteId: string, title: string) => void;
+  onMoveNote: (noteId: string, folderId: string | undefined) => void;
+  onToggleFavorite: (noteId: string) => void;
+  onToggleLock: (noteId: string) => void;
+  onCreateFolder: (name: string, tab: string, body: string) => void;
+  onToggleDarkMode: () => void;
+  onResetWorkspace: () => void;
+  onOpenStylusSettings: (tab?: 'settings' | 'diagnostics') => void;
+  onToast: (msg: string) => void;
+}
+
+const FOLDER_COLORS = [
+  { tab: '#4C7EFF', body: 'rgba(52, 82, 148, 0.55)', label: 'Blue' },
+  { tab: '#F44336', body: 'rgba(130, 48, 44, 0.55)', label: 'Red' },
+  { tab: '#84C341', body: 'rgba(84, 114, 42, 0.65)', label: 'Green' },
+  { tab: '#BA55D3', body: 'rgba(92, 54, 128, 0.55)', label: 'Purple' },
+  { tab: '#F97316', body: 'rgba(154, 68, 20, 0.55)', label: 'Orange' },
+  { tab: '#9E9E9E', body: 'rgba(90, 90, 90, 0.55)', label: 'Slate' },
+];
+
+export function LibraryWorkspace({
+  notes,
+  folders,
+  lastOpenedId,
+  darkMode,
+  onOpenNote,
+  onCreateNote,
+  onDuplicateNote,
+  onDeleteNote,
+  onRenameNote,
+  onMoveNote,
+  onToggleFavorite,
+  onToggleLock,
+  onCreateFolder,
+  onToggleDarkMode,
+  onResetWorkspace,
+  onOpenStylusSettings,
+  onToast,
+}: LibraryWorkspaceProps) {
+  const [activeCategory, setActiveCategory] = useState<LibraryCategory>('document');
+  const [activeFolderId, setActiveFolderId] = useState<string | null>(null);
+  const [isExpanded, setIsExpanded] = useState(false);
+  const [foldersSublistOpen, setFoldersSublistOpen] = useState(false);
+  const [isLiveView, setIsLiveView] = useState<ViewMode>('live');
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState<'recent' | 'title'>('recent');
+  const [moreMenuOpen, setMoreMenuOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [newFolderOpen, setNewFolderOpen] = useState(false);
+  const [newFolderName, setNewFolderName] = useState('');
+  const [newFolderColorIdx, setNewFolderColorIdx] = useState(0);
+  const [unlockTarget, setUnlockTarget] = useState<NoteItem | null>(null);
+  const [contextNoteId, setContextNoteId] = useState<string | null>(null);
+  const [renameTarget, setRenameTarget] = useState<NoteItem | null>(null);
+  const [renameValue, setRenameValue] = useState('');
+  const [moveTarget, setMoveTarget] = useState<NoteItem | null>(null);
+
+  const docCount = useMemo(() => notes.filter((n) => n.type === 'document').length, [notes]);
+  const noteCount = useMemo(() => notes.filter((n) => n.type === 'notes').length, [notes]);
+  const bookmarkCount = useMemo(
+    () => notes.filter((n) => n.favorite || n.pages.some((p) => p.bookmarked)).length,
+    [notes],
+  );
+
+  const activeFolder = useMemo(
+    () => (activeFolderId ? folders.find((f) => f.id === activeFolderId) ?? null : null),
+    [folders, activeFolderId],
+  );
+
+  void lastOpenedId;
+
+  const filteredNotes = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = notes.filter((item) => {
+      if (activeFolderId) {
+        if (item.folderId !== activeFolderId) return false;
+      } else if (activeCategory === 'bookmarks') {
+        if (!item.favorite && !item.pages.some((p) => p.bookmarked)) return false;
+      } else if (activeCategory !== 'all' && activeCategory !== 'folders') {
+        if (item.type !== activeCategory) return false;
+      }
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.mode.toLowerCase().includes(q) ||
+        item.excerpt.toLowerCase().includes(q) ||
+        item.tags.some((t) => t.toLowerCase().includes(q))
+      );
+    });
+    if (sortBy === 'title') {
+      return [...list].sort((a, b) => a.title.localeCompare(b.title));
+    }
+    return [...list].sort((a, b) => b.updatedAt - a.updatedAt);
+  }, [notes, activeCategory, activeFolderId, searchQuery, sortBy]);
+
+  const pageTitle = activeFolder
+    ? activeFolder.name
+    : activeCategory === 'all'
+      ? 'All Note & Document'
+      : activeCategory === 'notes'
+        ? 'Notes'
+        : activeCategory === 'folders'
+          ? 'Folders'
+          : activeCategory === 'bookmarks'
+            ? 'Bookmarks'
+            : 'Document';
+
+  const badgeCount =
+    activeCategory === 'folders' && !activeFolder ? folders.length : filteredNotes.length;
+
+  function handleSelectCategory(cat: LibraryCategory) {
+    setActiveCategory(cat);
+    setActiveFolderId(null);
+    setMoreMenuOpen(false);
+    setContextNoteId(null);
+  }
+
+  function handleCardClick(item: NoteItem) {
+    setContextNoteId(null);
+    if (item.locked) {
+      setUnlockTarget(item);
+      return;
+    }
+    onOpenNote(item.id);
+  }
+
+  function handleQuickAdd() {
+    const type = activeCategory === 'notes' ? 'notes' : 'document';
+    onCreateNote(type, type === 'notes' ? 'stylus' : 'typing', activeFolderId ?? undefined);
+  }
+
+  function handleCreateFolderSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const preset = FOLDER_COLORS[newFolderColorIdx];
+    const name = newFolderName.trim() || 'Untitled Folder';
+    onCreateFolder(name, preset.tab, preset.body);
+    onToast(`Created folder "${name}"`);
+    setNewFolderName('');
+    setNewFolderOpen(false);
+    setActiveCategory('folders');
+    setActiveFolderId(null);
+  }
+
+  const todayNotes = filteredNotes.filter((n) => n.group === 'today');
+  const weekNotes = filteredNotes.filter((n) => n.group === 'week');
+
+  const renderCardActions = (item: NoteItem) => (
+    <div className="absolute top-gutter-sm right-gutter-sm z-20" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        aria-label={`Options for ${item.title}`}
+        onClick={() => setContextNoteId((cur) => (cur === item.id ? null : item.id))}
+        className="w-8 h-8 rounded-full bg-dark-surface-container/85 backdrop-blur-md border border-dark-primary/15 text-dark-primary flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+      >
+        <MoreVertical className="w-4 h-4" aria-hidden="true" />
+      </button>
+      {contextNoteId === item.id && (
+        <div
+          role="menu"
+          className="absolute right-0 top-9 w-48 rounded-lg bg-dark-surface-container/95 backdrop-blur-2xl border border-dark-primary/15 p-gutter-xs flex flex-col gap-0.5 shadow-2xl animate-menu-in"
+        >
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setRenameTarget(item);
+              setRenameValue(item.title);
+              setContextNoteId(null);
+            }}
+            className="w-full px-gutter-sm py-gutter-xs rounded-sm text-left font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+          >
+            <Type className="w-3.5 h-3.5" aria-hidden="true" /> Rename
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onDuplicateNote(item.id);
+              setContextNoteId(null);
+              onToast(`Duplicated "${item.title}"`);
+            }}
+            className="w-full px-gutter-sm py-gutter-xs rounded-sm text-left font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+          >
+            <Copy className="w-3.5 h-3.5" aria-hidden="true" /> Duplicate
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setMoveTarget(item);
+              setContextNoteId(null);
+            }}
+            className="w-full px-gutter-sm py-gutter-xs rounded-sm text-left font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+          >
+            <FolderInput className="w-3.5 h-3.5" aria-hidden="true" /> Move to folder
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onToggleFavorite(item.id);
+              setContextNoteId(null);
+            }}
+            className="w-full px-gutter-sm py-gutter-xs rounded-sm text-left font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+          >
+            <Star className={`w-3.5 h-3.5 ${item.favorite ? 'text-ink-yellow fill-ink-yellow' : ''}`} aria-hidden="true" />
+            {item.favorite ? 'Remove bookmark' : 'Bookmark'}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onToggleLock(item.id);
+              setContextNoteId(null);
+            }}
+            className="w-full px-gutter-sm py-gutter-xs rounded-sm text-left font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+          >
+            <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+            {item.locked ? 'Unlock' : 'Lock'}
+          </button>
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              onDeleteNote(item.id);
+              setContextNoteId(null);
+              onToast(`Deleted "${item.title}"`);
+            }}
+            className="w-full px-gutter-sm py-gutter-xs rounded-sm text-left font-body text-body-md text-ink-red hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" /> Delete
+          </button>
+        </div>
+      )}
+    </div>
+  );
+
+  const renderLiveSection = (label: string, items: NoteItem[]) => {
+    if (items.length === 0) return null;
+    return (
+      <div className="flex flex-col gap-gutter-md">
+        <h2 className="font-title text-title-md text-light-on-surface-variant dark:text-dark-on-surface-variant">
+          {label}
+        </h2>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-lg">
+          {items.map((item) => (
+            <div
+              key={item.id}
+              className={`group relative ${contextNoteId === item.id ? 'z-30' : 'z-0'}`}
+            >
+              <button
+                type="button"
+                onClick={() => handleCardClick(item)}
+                className="w-full flex flex-col items-center gap-gutter-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary rounded-lg transition-transform duration-state-change hover:-translate-y-1 active:scale-[0.98]"
+              >
+                <NoteThumbnail item={item} />
+                <div className="w-full px-gutter-xs flex flex-col items-center text-center gap-gutter-xs">
+                  <h3 className="font-title text-title-md text-light-on-surface dark:text-dark-primary line-clamp-2 flex items-center gap-1">
+                    {item.favorite && (
+                      <Star className="w-3.5 h-3.5 text-ink-yellow fill-ink-yellow shrink-0" aria-hidden="true" />
+                    )}
+                    <span>{item.title}</span>
+                  </h3>
+                  <span className="font-mono text-mono-sm tabular-nums text-light-on-surface-variant dark:text-dark-on-surface-variant">
+                    {item.updated}
+                  </span>
+                </div>
+              </button>
+              {renderCardActions(item)}
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
+
+  return (
+    <div
+      onClick={() => {
+        if (contextNoteId) setContextNoteId(null);
+        if (moreMenuOpen) setMoreMenuOpen(false);
+      }}
+      className="h-[100dvh] w-full bg-gradient-to-br from-light-surface-container-low via-light-surface to-light-surface-container dark:from-dark-surface-container-lowest dark:via-dark-surface dark:to-dark-surface-container-low p-gutter-md sm:p-gutter-lg flex gap-gutter-md sm:gap-gutter-lg relative overflow-hidden text-light-on-surface dark:text-dark-on-surface animate-fade-up"
+    >
+      <AmbientBackdrop variant="library" />
+
+      {/* Pinned Floating Left Sidebar (always fills viewport height; scrolls independently from notes) */}
+      <aside
+        aria-label="Workspace navigation"
+        className={`relative z-20 shrink-0 h-full min-h-0 rounded-xl bg-light-surface-container/75 dark:bg-dark-surface-container/60 backdrop-blur-2xl backdrop-saturate-150 border border-light-outline-variant/40 dark:border-dark-primary/15 p-gutter-sm flex flex-col gap-gutter-sm overflow-hidden transition-all duration-surface-enter ease-surface-enter ${
+          isExpanded ? 'w-72' : 'w-16'
+        }`}
+      >
+        <div className="shrink-0 flex items-center justify-between px-gutter-xs py-gutter-xs">
+            <button
+              type="button"
+              aria-label="Toggle sidebar"
+              aria-expanded={isExpanded}
+              onClick={() => {
+                setIsExpanded((v) => !v);
+                if (isExpanded) setFoldersSublistOpen(false);
+              }}
+              className="w-10 h-10 rounded-full flex items-center justify-center text-light-on-surface dark:text-dark-primary hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary"
+            >
+              <Menu className="w-5 h-5" aria-hidden="true" />
+            </button>
+            {isExpanded && (
+              <button
+                type="button"
+                aria-label="Workspace settings"
+                onClick={() => setSettingsOpen(true)}
+                className="w-9 h-9 rounded-full flex items-center justify-center text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-primary hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest transition-colors duration-state-change"
+              >
+                <Settings className="w-5 h-5" aria-hidden="true" />
+              </button>
+          )}
+        </div>
+
+        <nav
+          aria-label="Library categories"
+          className="flex-1 min-h-0 overflow-y-auto no-scrollbar overscroll-contain"
+        >
+            <ul className="flex flex-col gap-gutter-xs">
+              {[
+                { id: 'all' as LibraryCategory, label: 'All Note & Document', count: notes.length, Icon: Library },
+                { id: 'document' as LibraryCategory, label: 'Document', count: docCount, Icon: FileText },
+                { id: 'notes' as LibraryCategory, label: 'Notes', count: noteCount, Icon: NotebookPen },
+                { id: 'bookmarks' as LibraryCategory, label: 'Bookmarks', count: bookmarkCount, Icon: Bookmark },
+              ].map(({ id, label, count, Icon }) => {
+                const active = activeCategory === id && !activeFolder;
+                return (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      aria-current={active ? 'page' : undefined}
+                      onClick={() => handleSelectCategory(id)}
+                      className={`rounded-full flex items-center transition-colors duration-state-change ${
+                        isExpanded
+                          ? 'w-full px-gutter-md py-gutter-sm justify-between gap-gutter-sm'
+                          : 'w-10 h-10 mx-auto justify-center'
+                      } ${
+                        active
+                          ? 'bg-light-surface-container-highest dark:bg-dark-surface-container-highest text-light-on-surface dark:text-dark-primary'
+                          : 'text-light-on-surface-variant dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high'
+                      }`}
+                    >
+                      <span className="flex items-center gap-gutter-md min-w-0">
+                        <Icon className="w-5 h-5 shrink-0" aria-hidden="true" />
+                        {isExpanded && (
+                          <span className="font-label text-label-lg whitespace-nowrap truncate">
+                            {label}
+                          </span>
+                        )}
+                      </span>
+                      {isExpanded && (
+                        <span
+                          className={`font-mono text-mono-sm tabular-nums ${
+                            active
+                              ? 'text-light-on-surface dark:text-dark-primary'
+                              : 'text-light-on-surface-variant dark:text-dark-on-surface-variant'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+
+              <li>
+                <button
+                  type="button"
+                  aria-current={activeCategory === 'folders' || activeFolder ? 'page' : undefined}
+                  onClick={() => {
+                    setActiveCategory('folders');
+                    setActiveFolderId(null);
+                    if (isExpanded) setFoldersSublistOpen((v) => !v);
+                  }}
+                  className={`rounded-full flex items-center transition-colors duration-state-change ${
+                    isExpanded
+                      ? 'w-full px-gutter-md py-gutter-sm justify-between gap-gutter-sm'
+                      : 'w-10 h-10 mx-auto justify-center'
+                  } ${
+                    activeCategory === 'folders' && !activeFolder
+                      ? 'bg-light-surface-container-highest dark:bg-dark-surface-container-highest text-light-on-surface dark:text-dark-primary'
+                      : 'text-light-on-surface-variant dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high'
+                  }`}
+                >
+                  <span className="flex items-center gap-gutter-md min-w-0">
+                    <Folder className="w-5 h-5 shrink-0" aria-hidden="true" />
+                    {isExpanded && (
+                      <span className="font-label text-label-lg whitespace-nowrap">Folders</span>
+                    )}
+                  </span>
+                  {isExpanded && (
+                    <ChevronDown
+                      className={`w-4 h-4 text-dark-on-surface-variant transition-transform duration-state-change ${
+                        foldersSublistOpen ? 'rotate-180' : ''
+                      }`}
+                      aria-hidden="true"
+                    />
+                  )}
+                </button>
+
+                {isExpanded && foldersSublistOpen && (
+                  <ul className="pl-10 pr-gutter-sm pt-gutter-xs flex flex-col gap-gutter-xs">
+                    {folders.map((folder) => {
+                      const active = activeFolderId === folder.id;
+                      return (
+                        <li key={folder.id}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveCategory('folders');
+                              setActiveFolderId(folder.id);
+                            }}
+                            className={`w-full text-left px-gutter-sm py-gutter-xs rounded-sm flex items-center justify-between transition-colors duration-state-change ${
+                              active
+                                ? 'bg-dark-surface-container-highest text-dark-primary'
+                                : 'text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface dark:hover:text-dark-primary hover:bg-dark-surface-container-high/50'
+                            }`}
+                          >
+                            <span className="font-body text-body-md truncate">{folder.name}</span>
+                            <span className="font-mono text-label-md tabular-nums opacity-75">
+                              {notes.filter((n) => n.folderId === folder.id).length}
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </li>
+
+              <li>
+                <button
+                  type="button"
+                  onClick={() => onOpenStylusSettings('settings')}
+                  title="Stylus & Input Settings"
+                  className={`rounded-full flex items-center transition-colors duration-state-change ${
+                    isExpanded
+                      ? 'w-full px-gutter-md py-gutter-sm justify-between gap-gutter-sm'
+                      : 'w-10 h-10 mx-auto justify-center'
+                  } text-light-on-surface-variant dark:text-dark-on-surface hover:bg-light-surface-container-high dark:hover:bg-dark-surface-container-high`}
+                >
+                  <span className="flex items-center gap-gutter-md min-w-0">
+                    <PenTool className="w-5 h-5 shrink-0" aria-hidden="true" />
+                    {isExpanded && (
+                      <span className="font-label text-label-lg whitespace-nowrap">Stylus &amp; Input</span>
+                    )}
+                  </span>
+                </button>
+              </li>
+          </ul>
+        </nav>
+
+        {/* Bottom Profile / Account Button (always pinned at bottom without scrolling) */}
+        <div className="shrink-0 pt-gutter-sm border-t border-light-outline-variant/30 dark:border-dark-primary/10 px-gutter-xs py-gutter-xs flex items-center gap-gutter-md">
+          <button
+            type="button"
+            aria-label="Account profile"
+            onClick={() => setSettingsOpen(true)}
+            className="w-10 h-10 shrink-0 rounded-full flex items-center justify-center bg-light-surface-container-high dark:bg-dark-surface-container-high text-light-on-surface dark:text-dark-primary hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary"
+          >
+            <User className="w-5 h-5" aria-hidden="true" />
+          </button>
+          {isExpanded && (
+            <button
+              type="button"
+              onClick={() => setSettingsOpen(true)}
+              className="flex flex-col items-start text-left min-w-0 hover:opacity-85 transition-opacity"
+            >
+              <span className="font-label text-label-lg text-light-on-surface dark:text-dark-primary truncate">
+                Fahmid H.
+              </span>
+              <span className="font-label text-label-md text-light-on-surface-variant dark:text-dark-on-surface-variant truncate">
+                IndexedDB Workspace
+              </span>
+            </button>
+          )}
+        </div>
+      </aside>
+
+      {/* Main Library Canvas (scrolls independently from sidebar) */}
+      <main className="relative z-10 flex-1 min-w-0 h-full min-h-0 overflow-y-auto overscroll-contain flex flex-col gap-gutter-xl pt-gutter-xs pb-24 pr-1">
+        {/* Top Header */}
+        <header className="relative z-40 flex items-center justify-between gap-gutter-md">
+          <div className="flex items-center gap-gutter-md min-w-0">
+            {activeFolder && (
+              <button
+                type="button"
+                aria-label="Back to folders"
+                onClick={() => setActiveFolderId(null)}
+                className="w-9 h-9 rounded-full flex items-center justify-center text-light-on-surface dark:text-dark-on-surface hover:bg-dark-surface-container-highest transition-colors duration-state-change shrink-0"
+              >
+                <ArrowLeft className="w-5 h-5" aria-hidden="true" />
+              </button>
+            )}
+            <h1 className="font-headline text-headline-lg text-light-on-surface dark:text-dark-primary truncate">
+              {pageTitle}
+            </h1>
+            <span className="px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container/80 dark:bg-dark-surface-container/80 backdrop-blur-md text-light-on-surface-variant dark:text-dark-on-surface-variant font-mono text-mono-sm tabular-nums border border-light-outline-variant/60 dark:border-dark-outline-variant/60 shrink-0">
+              {badgeCount}
+            </span>
+          </div>
+
+          {/* Top-Right Pill Action Bar */}
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="relative flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-light-surface-container/85 dark:bg-dark-surface-container/80 backdrop-blur-2xl backdrop-saturate-150 border border-light-outline-variant/40 dark:border-dark-primary/15 shrink-0"
+          >
+            <button
+              type="button"
+              aria-label="Create new note"
+              onClick={handleQuickAdd}
+              className="w-9 h-9 rounded-full flex items-center justify-center text-light-on-surface dark:text-dark-primary hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest transition-colors duration-state-change"
+            >
+              <Plus className="w-5 h-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Search notes and documents"
+              aria-expanded={searchOpen}
+              onClick={() => setSearchOpen((v) => !v)}
+              className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors duration-state-change ${
+                searchOpen
+                  ? 'bg-light-surface-container-highest dark:bg-dark-surface-container-highest text-light-on-surface dark:text-dark-primary'
+                  : 'text-light-on-surface dark:text-dark-primary hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest'
+              }`}
+            >
+              <Search className="w-5 h-5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Switch view mode"
+              title="Toggle Live View / Detail Cards"
+              onClick={() => setIsLiveView((m) => (m === 'live' ? 'detail' : 'live'))}
+              className="w-9 h-9 rounded-full flex items-center justify-center text-light-on-surface dark:text-dark-primary hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest transition-colors duration-state-change"
+            >
+              {isLiveView === 'live' ? (
+                <Rows3 className="w-5 h-5" aria-hidden="true" />
+              ) : (
+                <LayoutGrid className="w-5 h-5" aria-hidden="true" />
+              )}
+            </button>
+            <button
+              type="button"
+              aria-label="View options"
+              onClick={() => setMoreMenuOpen((v) => !v)}
+              className="w-9 h-9 rounded-full flex items-center justify-center text-light-on-surface dark:text-dark-primary hover:bg-light-surface-container-highest dark:hover:bg-dark-surface-container-highest transition-colors duration-state-change"
+            >
+              <MoreVertical className="w-5 h-5" aria-hidden="true" />
+            </button>
+
+            {moreMenuOpen && (
+              <div
+                role="menu"
+                aria-label="Library options"
+                className="absolute right-0 top-12 w-56 rounded-xl bg-dark-surface-container/95 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 p-gutter-sm flex flex-col gap-gutter-xs shadow-2xl z-50 animate-menu-in"
+              >
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    const nextSort = sortBy === 'recent' ? 'title' : 'recent';
+                    setSortBy(nextSort);
+                    setMoreMenuOpen(false);
+                    onToast(`Sorted by ${nextSort === 'recent' ? 'last modified' : 'title'}`);
+                  }}
+                  className="w-full text-left px-gutter-md py-gutter-sm rounded-sm font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest"
+                >
+                  Sort: {sortBy === 'recent' ? 'Recent' : 'Title'}
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setNewFolderOpen(true);
+                  }}
+                  className="w-full text-left px-gutter-md py-gutter-sm rounded-sm font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+                >
+                  <FolderPlus className="w-4 h-4" aria-hidden="true" />
+                  <span>New folder</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    onOpenStylusSettings('diagnostics');
+                  }}
+                  className="w-full text-left px-gutter-md py-gutter-sm rounded-sm font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+                >
+                  <PenTool className="w-4 h-4" aria-hidden="true" />
+                  <span>Stylus diagnostics</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    setMoreMenuOpen(false);
+                    setSettingsOpen(true);
+                  }}
+                  className="w-full text-left px-gutter-md py-gutter-sm rounded-sm font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+                >
+                  <Settings className="w-4 h-4" aria-hidden="true" />
+                  <span>Workspace settings</span>
+                </button>
+              </div>
+            )}
+          </div>
+        </header>
+
+        {/* Collapsible Search Bar */}
+        {searchOpen && (
+          <div className="max-w-md">
+            <label htmlFor="library-search-input" className="sr-only">
+              Filter notes and documents
+            </label>
+            <div className="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-full bg-dark-surface-container border border-dark-outline-variant">
+              <Search className="w-4 h-4 text-dark-on-surface-variant shrink-0" aria-hidden="true" />
+              <input
+                id="library-search-input"
+                type="search"
+                autoFocus
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Filter by title, mode, or tag..."
+                className="w-full bg-transparent border-0 p-0 text-body-md text-dark-on-surface placeholder:text-dark-on-surface-variant focus:outline-none focus:ring-0"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  aria-label="Clear search"
+                  onClick={() => setSearchQuery('')}
+                  className="text-dark-on-surface-variant hover:text-dark-primary"
+                >
+                  <X className="w-4 h-4" aria-hidden="true" />
+                </button>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Content Grid */}
+        <section aria-label="Notes and documents list">
+          {activeCategory === 'folders' && !activeFolder ? (
+            <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-gutter-lg items-stretch">
+              {folders.map((folder) => {
+                const count = notes.filter((n) => n.folderId === folder.id).length;
+                return (
+                  <button
+                    key={folder.id}
+                    type="button"
+                    onClick={() => setActiveFolderId(folder.id)}
+                    className="group text-left relative rounded-md overflow-hidden aspect-square border border-dark-outline-variant/60 flex flex-col justify-between transition-transform duration-state-change hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary"
+                    style={{ backgroundColor: folder.tab }}
+                  >
+                    {count > 0 ? (
+                      <div className="mx-auto mt-2 w-4/5 h-10 rounded-t-sm bg-dark-primary/95 shadow-sm" />
+                    ) : (
+                      <div className="h-10" />
+                    )}
+                    <div
+                      className="relative z-10 flex-1 w-full p-gutter-md flex flex-col justify-between backdrop-blur-md border-t border-dark-primary/20 rounded-t-sm"
+                      style={{ backgroundColor: folder.body }}
+                    >
+                      <span className="font-mono text-mono-sm tabular-nums text-dark-primary/90">
+                        {count}
+                      </span>
+                      <span className="font-label text-label-lg text-dark-primary text-balance leading-tight">
+                        {folder.name}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+          ) : filteredNotes.length === 0 ? (
+            <div className="rounded-xl bg-dark-surface-container/60 border border-dark-outline-variant/60 p-gutter-xl text-center flex flex-col items-center gap-gutter-md">
+              <p className="font-title text-title-md text-dark-primary">No notes found</p>
+              <p className="font-body text-body-md text-dark-on-surface-variant">
+                {searchQuery
+                  ? 'Try clearing your search filter or start a fresh note.'
+                  : 'Create a new note or document to populate this view.'}
+              </p>
+              <button
+                type="button"
+                onClick={handleQuickAdd}
+                className="px-gutter-lg py-gutter-sm rounded-full bg-dark-surface-container-highest text-dark-primary hover:bg-dark-surface-variant transition-colors duration-state-change font-label text-label-md"
+              >
+                Create note
+              </button>
+            </div>
+          ) : isLiveView === 'live' ? (
+            <div className="flex flex-col gap-gutter-xl">
+              {renderLiveSection('Today', todayNotes)}
+              {renderLiveSection('This week', weekNotes)}
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-lg items-stretch">
+              {filteredNotes.map((item) => {
+                const isMixed = item.mode.includes('+');
+                const ModeIcon = item.mode === 'Stylus' ? PenTool : isMixed ? PenLine : Keyboard;
+                return (
+                  <div
+                    key={item.id}
+                    className={`group relative h-full ${contextNoteId === item.id ? 'z-30' : 'z-0'}`}
+                  >
+                    <button
+                      type="button"
+                      onClick={() => handleCardClick(item)}
+                      className="w-full h-full text-left p-gutter-lg rounded-lg bg-light-surface-container/85 dark:bg-dark-surface-container/75 backdrop-blur-xl border border-light-outline-variant/50 dark:border-dark-outline-variant/60 hover:bg-dark-surface-container-high/85 hover:text-dark-primary hover:-translate-y-0.5 active:scale-[0.985] transition-all duration-state-change flex flex-col justify-between gap-gutter-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary"
+                    >
+                      <div className="flex flex-col gap-gutter-sm w-full pr-6">
+                        <header className="flex items-start justify-between gap-gutter-sm">
+                          <h2 className="font-title text-title-md text-light-on-surface dark:text-dark-primary text-balance">
+                            {item.title}
+                          </h2>
+                          <span
+                            className="w-8 h-8 rounded-full bg-dark-surface-container-high flex items-center justify-center shrink-0 text-dark-on-surface-variant"
+                            title={item.mode}
+                          >
+                            {item.locked ? (
+                              <Lock className="w-4 h-4" aria-hidden="true" />
+                            ) : (
+                              <ModeIcon className="w-4 h-4" aria-hidden="true" />
+                            )}
+                          </span>
+                        </header>
+                        <p className="font-body text-body-md text-light-on-surface-variant dark:text-dark-on-surface-variant text-pretty">
+                          {item.excerpt}
+                        </p>
+                      </div>
+                      <footer className="w-full flex items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-dark-outline-variant/60">
+                        <span className="font-label text-label-md text-dark-on-surface-variant">
+                          {item.mode}
+                        </span>
+                        <span className="font-mono text-mono-sm tabular-nums text-dark-on-surface-variant">
+                          {item.updated}
+                        </span>
+                      </footer>
+                    </button>
+                    {renderCardActions(item)}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </main>
+
+      {/* Bottom-Right Floating Pill FAB: Start */}
+      <div className="fixed bottom-gutter-lg right-gutter-lg z-20">
+        <button
+          type="button"
+          onClick={() => onCreateNote('notes', 'stylus', activeFolderId ?? undefined)}
+          className="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-full bg-dark-surface-container-high/85 backdrop-blur-xl text-dark-primary border border-dark-outline-variant/60 hover:bg-dark-surface-container-highest active:scale-95 transition-all duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary shadow-xl"
+        >
+          <SquarePen className="w-5 h-5" aria-hidden="true" />
+          <span className="h-4 w-px bg-dark-outline-variant" aria-hidden="true" />
+          <span className="font-label text-label-lg">Start</span>
+        </button>
+      </div>
+
+      {/* Rename Modal */}
+      {renameTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setRenameTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-dark-surface-dim/60 backdrop-blur-sm p-gutter-lg"
+        >
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (renameValue.trim()) {
+                onRenameNote(renameTarget.id, renameValue.trim());
+                onToast('Renamed note');
+              }
+              setRenameTarget(null);
+            }}
+            className="w-full max-w-sm rounded-xl bg-dark-surface-container/95 backdrop-blur-2xl border border-dark-primary/15 p-gutter-lg flex flex-col gap-gutter-md shadow-2xl"
+          >
+            <h2 className="font-headline text-headline-md text-dark-primary">Rename document</h2>
+            <input
+              type="text"
+              autoFocus
+              value={renameValue}
+              onChange={(e) => setRenameValue(e.target.value)}
+              className="w-full px-gutter-md py-gutter-sm rounded-sm bg-dark-surface-container-low border border-dark-outline-variant text-dark-primary font-body text-body-md focus:outline-none focus:border-ink-blue"
+            />
+            <div className="flex justify-end gap-gutter-sm">
+              <button
+                type="button"
+                onClick={() => setRenameTarget(null)}
+                className="px-gutter-md py-gutter-xs rounded-full text-dark-on-surface-variant font-label text-label-md"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-gutter-lg py-gutter-xs rounded-full bg-dark-secondary-container text-dark-primary font-label text-label-md"
+              >
+                Save
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Move to Folder Modal */}
+      {moveTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setMoveTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-dark-surface-dim/60 backdrop-blur-sm p-gutter-lg"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-dark-surface-container/95 backdrop-blur-2xl border border-dark-primary/15 p-gutter-lg flex flex-col gap-gutter-md shadow-2xl">
+            <h2 className="font-headline text-headline-md text-dark-primary">Move to folder</h2>
+            <div className="flex flex-col gap-gutter-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  onMoveNote(moveTarget.id, undefined);
+                  onToast('Removed from folder');
+                  setMoveTarget(null);
+                }}
+                className="w-full px-gutter-md py-gutter-sm rounded-sm text-left font-body text-body-md text-dark-on-surface-variant hover:bg-dark-surface-container-highest"
+              >
+                No folder
+              </button>
+              {folders.map((f) => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => {
+                    onMoveNote(moveTarget.id, f.id);
+                    onToast(`Moved to "${f.name}"`);
+                    setMoveTarget(null);
+                  }}
+                  className="w-full px-gutter-md py-gutter-sm rounded-sm text-left font-body text-body-md text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-sm"
+                >
+                  <span className="w-3 h-3 rounded-full shrink-0" style={{ backgroundColor: f.tab }} />
+                  {f.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* New Folder Modal */}
+      {newFolderOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setNewFolderOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-dark-surface-dim/60 backdrop-blur-sm p-gutter-lg"
+        >
+          <form
+            onSubmit={handleCreateFolderSubmit}
+            className="w-full max-w-sm rounded-xl bg-dark-surface-container/95 backdrop-blur-2xl border border-dark-primary/15 p-gutter-lg flex flex-col gap-gutter-md shadow-2xl"
+          >
+            <header className="flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-dark-primary">New folder</h2>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setNewFolderOpen(false)}
+                className="w-8 h-8 rounded-full bg-dark-surface-container-highest flex items-center justify-center text-dark-primary"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </header>
+            <input
+              type="text"
+              autoFocus
+              value={newFolderName}
+              onChange={(e) => setNewFolderName(e.target.value)}
+              placeholder="Folder name"
+              className="w-full px-gutter-md py-gutter-sm rounded-sm bg-dark-surface-container-low border border-dark-outline-variant text-dark-primary placeholder:text-dark-on-surface-variant font-body text-body-md focus:outline-none focus:border-ink-blue"
+            />
+            <div className="flex items-center justify-between gap-gutter-sm">
+              {FOLDER_COLORS.map((c, idx) => (
+                <button
+                  key={c.label}
+                  type="button"
+                  aria-label={c.label}
+                  onClick={() => setNewFolderColorIdx(idx)}
+                  className={`w-8 h-8 rounded-full transition-transform ${
+                    newFolderColorIdx === idx
+                      ? 'ring-2 ring-dark-primary ring-offset-2 ring-offset-dark-surface-container scale-105'
+                      : ''
+                  }`}
+                  style={{ backgroundColor: c.tab }}
+                />
+              ))}
+            </div>
+            <button
+              type="submit"
+              className="w-full py-gutter-sm rounded-full bg-dark-surface-container-highest text-dark-primary hover:bg-dark-primary hover:text-dark-on-primary transition-colors duration-state-change font-label text-label-lg"
+            >
+              Create
+            </button>
+          </form>
+        </div>
+      )}
+
+      {/* Unlock Locked Note Modal */}
+      {unlockTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setUnlockTarget(null);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-dark-surface-dim/60 backdrop-blur-sm p-gutter-lg"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-dark-surface-container/95 backdrop-blur-2xl border border-dark-primary/15 p-gutter-lg flex flex-col gap-gutter-md shadow-2xl">
+            <header className="flex items-center justify-between">
+              <div className="flex items-center gap-gutter-sm">
+                <Lock className="w-5 h-5 text-dark-secondary" aria-hidden="true" />
+                <h2 className="font-headline text-headline-md text-dark-primary">Locked note</h2>
+              </div>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setUnlockTarget(null)}
+                className="w-8 h-8 rounded-full bg-dark-surface-container-highest flex items-center justify-center text-dark-primary"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </header>
+            <p className="font-body text-body-md text-dark-on-surface-variant">
+              Open &ldquo;{unlockTarget.title}&rdquo; in your local workspace?
+            </p>
+            <div className="flex items-center justify-end gap-gutter-sm pt-gutter-xs">
+              <button
+                type="button"
+                onClick={() => setUnlockTarget(null)}
+                className="px-gutter-md py-gutter-xs rounded-full text-dark-on-surface-variant hover:text-dark-primary font-label text-label-md"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = unlockTarget.id;
+                  setUnlockTarget(null);
+                  onOpenNote(id);
+                }}
+                className="px-gutter-lg py-gutter-xs rounded-full bg-dark-secondary-container text-dark-primary hover:bg-dark-secondary hover:text-dark-on-secondary transition-colors duration-state-change font-label text-label-md"
+              >
+                Unlock &amp; open
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Workspace Settings Modal */}
+      {settingsOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSettingsOpen(false);
+          }}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-dark-surface-dim/60 backdrop-blur-sm p-gutter-lg"
+        >
+          <div className="w-full max-w-sm rounded-xl bg-dark-surface-container/95 backdrop-blur-2xl border border-dark-primary/15 p-gutter-lg flex flex-col gap-gutter-lg shadow-2xl">
+            <header className="flex items-center justify-between">
+              <h2 className="font-headline text-headline-md text-dark-primary">
+                Workspace settings
+              </h2>
+              <button
+                type="button"
+                aria-label="Close"
+                onClick={() => setSettingsOpen(false)}
+                className="w-8 h-8 rounded-full bg-dark-surface-container-highest flex items-center justify-center text-dark-primary"
+              >
+                <X className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </header>
+
+            <div className="flex items-center justify-between">
+              <span className="flex items-center gap-gutter-sm font-body text-body-md text-dark-primary">
+                {darkMode ? (
+                  <Moon className="w-4 h-4 text-ink-blue" aria-hidden="true" />
+                ) : (
+                  <Sun className="w-4 h-4 text-ink-yellow" aria-hidden="true" />
+                )}
+                Dark appearance
+              </span>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={darkMode}
+                onClick={onToggleDarkMode}
+                className={`w-11 h-6 rounded-full p-0.5 flex items-center transition-colors duration-state-change ${
+                  darkMode ? 'bg-dark-secondary-container' : 'bg-dark-surface-container-highest'
+                }`}
+              >
+                <span
+                  className={`w-5 h-5 rounded-full bg-dark-primary transition-transform duration-state-change ${
+                    darkMode ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setSettingsOpen(false);
+                onOpenStylusSettings('settings');
+              }}
+              className="w-full py-gutter-sm rounded-full bg-dark-surface-container-low border border-dark-outline-variant/60 text-dark-primary hover:bg-dark-surface-container-highest transition-colors flex items-center justify-center gap-gutter-sm font-label text-label-md"
+            >
+              <PenTool className="w-4 h-4" aria-hidden="true" />
+              Stylus &amp; Input Settings
+            </button>
+
+            <div className="pt-gutter-sm border-t border-dark-outline-variant/40 flex flex-col gap-gutter-sm">
+              <span className="font-label text-label-md text-dark-on-surface-variant">
+                IndexedDB: {notes.length} notes · {folders.length} folders
+              </span>
+              <button
+                type="button"
+                onClick={() => {
+                  onResetWorkspace();
+                  setSettingsOpen(false);
+                  onToast('Restored default workspace notes');
+                }}
+                className="w-full py-gutter-sm rounded-full bg-dark-surface-container-highest text-dark-primary hover:bg-dark-surface-variant transition-colors duration-state-change flex items-center justify-center gap-gutter-sm font-label text-label-md"
+              >
+                <RotateCcw className="w-4 h-4" aria-hidden="true" />
+                Reset demo notes
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

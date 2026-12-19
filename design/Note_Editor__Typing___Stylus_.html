@@ -1,0 +1,1341 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Note Editor (Typing &amp; Stylus) — Note &amp; Stylus</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="6599ad9207592c34===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'ink-blue': '#8EA8FF',
+        'ink-yellow': '#F7E28C',
+        'ink-orange': '#F97316',
+        'ink-red': '#EF4444',
+        'light-primary': '#5D5E60',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#E2E2E3',
+        'light-on-primary-container': '#636465',
+        'light-secondary': '#3F5AAB',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#8EA8FF',
+        'light-on-secondary-container': '#1A398A',
+        'light-tertiary': '#6D5E15',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#F7E28C',
+        'light-on-tertiary-container': '#73641B',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FCF9F8',
+        'light-on-background': '#1C1B1B',
+        'light-surface': '#FCF9F8',
+        'light-surface-dim': '#DCD9D9',
+        'light-surface-bright': '#FCF9F8',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F6F3F2',
+        'light-surface-container': '#F0EDED',
+        'light-surface-container-high': '#EAE7E7',
+        'light-surface-container-highest': '#E5E2E1',
+        'light-on-surface': '#1C1B1B',
+        'light-surface-variant': '#E0E3E5',
+        'light-on-surface-variant': '#444749',
+        'light-outline': '#747779',
+        'light-outline-variant': '#C4C7C9',
+        'light-inverse-surface': '#313030',
+        'light-inverse-on-surface': '#F3F0EF',
+        'light-inverse-primary': '#C6C6C7',
+        'dark-primary': '#FFFFFF',
+        'dark-on-primary': '#2F3132',
+        'dark-primary-container': '#E2E2E3',
+        'dark-on-primary-container': '#636465',
+        'dark-secondary': '#B5C4FF',
+        'dark-on-secondary': '#00297A',
+        'dark-secondary-container': '#244192',
+        'dark-on-secondary-container': '#9CB2FF',
+        'dark-tertiary': '#FFFFFF',
+        'dark-on-tertiary': '#393000',
+        'dark-tertiary-container': '#F7E28C',
+        'dark-on-tertiary-container': '#73641B',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#131313',
+        'dark-on-background': '#E5E2E1',
+        'dark-surface': '#131313',
+        'dark-surface-dim': '#131313',
+        'dark-surface-bright': '#393939',
+        'dark-surface-container-lowest': '#0E0E0E',
+        'dark-surface-container-low': '#1C1B1B',
+        'dark-surface-container': '#20201F',
+        'dark-surface-container-high': '#2A2A2A',
+        'dark-surface-container-highest': '#353535',
+        'dark-on-surface': '#E5E2E1',
+        'dark-surface-variant': '#444749',
+        'dark-on-surface-variant': '#C4C7C9',
+        'dark-outline': '#8E9193',
+        'dark-outline-variant': '#444749',
+        'dark-inverse-surface': '#E5E2E1',
+        'dark-inverse-on-surface': '#313030',
+        'dark-inverse-primary': '#5D5E60',
+      },
+      borderRadius: {
+        'sm': '10px',
+        'DEFAULT': '16px',
+        'md': '20px',
+        'lg': '28px',
+        'xl': '36px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Mulish"', 'sans-serif'],
+        'headline': ['"Mulish"', 'sans-serif'],
+        'title': ['"Mulish"', 'sans-serif'],
+        'body': ['"Geist"', 'sans-serif'],
+        'label': ['"Geist"', 'sans-serif'],
+        'mono': ['"Geist Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&amp;family=Geist:wght@400;500;600;700&amp;family=Mulish:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+    .rainbow-swatch {
+      background: conic-gradient(from 0deg, #EF4444, #F97316, #F7E28C, #4ADE80, #60A5FA, #A855F7, #EF4444);
+    }
+    .editor-sheet:focus { outline: none; }
+  </style>
+</head>
+<body class="bg-dark-surface-bright text-dark-on-surface font-body antialiased">
+  <div class="min-h-screen w-full bg-gradient-to-br from-dark-surface-dim via-dark-surface-bright to-dark-surface-container flex flex-col items-center p-gutter-lg gap-gutter-lg relative overflow-x-hidden">
+    <!-- Ambient Gaussian Light Fields for Frosted Glass Refraction -->
+    <div class="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
+      <div class="absolute -top-20 left-1/4 w-96 h-96 rounded-full bg-dark-secondary-container/25 blur-3xl"></div>
+      <div class="absolute bottom-0 right-1/5 w-96 h-96 rounded-full bg-dark-secondary/10 blur-3xl"></div>
+    </div>
+
+    <!-- Top Floating Pill Toolbar Container (One UI 10 Frosted Gaussian Blur) -->
+    <header class="w-full flex items-center justify-center gap-gutter-md z-20">
+      <!-- Floating Pill Mode Indicator / Quick Switcher -->
+      <div class="flex items-center gap-gutter-xs p-gutter-xs rounded-full bg-dark-surface-container/60 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 shrink-0">
+        <button id="modeStylusBtn" type="button" aria-pressed="true" class="px-gutter-md py-gutter-xs rounded-full bg-dark-surface-container-highest/80 text-dark-primary flex items-center gap-gutter-xs transition-colors duration-state-change">
+          <i data-lucide="pen-tool" aria-hidden="true" class="w-4 h-4"></i>
+          <span class="font-label text-label-md" data-design-text-token="label-md">Stylus</span>
+        </button>
+        <button id="modeTypingBtn" type="button" aria-pressed="false" class="px-gutter-md py-gutter-xs rounded-full text-dark-on-surface-variant hover:text-dark-primary flex items-center gap-gutter-xs transition-colors duration-state-change">
+          <i data-lucide="keyboard" aria-hidden="true" class="w-4 h-4"></i>
+          <span class="font-label text-label-md" data-design-text-token="label-md">Typing</span>
+        </button>
+      </div>
+
+      <!-- STYLUS MODE TOOLBAR (Page 3) -->
+      <div id="stylusToolbar" role="toolbar" aria-label="Stylus tools" class="max-w-full overflow-x-auto flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-dark-surface-container/60 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15">
+        <!-- Mode Icon + Undo/Redo -->
+        <div class="flex items-center gap-gutter-xs">
+          <button id="stylusToTypingBtn" type="button" aria-label="Switch to typing mode" title="Switch to Typing Mode" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary bg-dark-surface-container-highest hover:bg-dark-surface-variant transition-colors duration-state-change">
+            <i data-lucide="pen-tool" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button id="undoCanvasBtn" type="button" aria-label="Undo stroke" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest transition-colors duration-state-change">
+            <i data-lucide="undo-2" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button id="redoCanvasBtn" type="button" aria-label="Redo stroke" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest transition-colors duration-state-change">
+            <i data-lucide="redo-2" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <span class="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true"></span>
+
+        <!-- Color Swatches -->
+        <div class="flex items-center gap-gutter-sm" role="group" aria-label="Ink color">
+          <button type="button" data-color="#FFFFFF" aria-label="White ink" class="swatch-btn w-5 h-5 rounded-full bg-dark-primary ring-2 ring-dark-primary ring-offset-2 ring-offset-dark-surface-container transition-transform duration-state-change"></button>
+          <button type="button" data-color="#8EA8FF" aria-label="Periwinkle blue ink" class="swatch-btn w-5 h-5 rounded-full bg-ink-blue hover:scale-110 transition-transform duration-state-change"></button>
+          <button type="button" data-color="#F7E28C" aria-label="Butter yellow ink" class="swatch-btn w-5 h-5 rounded-full bg-ink-yellow hover:scale-110 transition-transform duration-state-change"></button>
+          <button type="button" data-color="#F97316" aria-label="Tangerine orange ink" class="swatch-btn w-5 h-5 rounded-full bg-ink-orange hover:scale-110 transition-transform duration-state-change"></button>
+          <button id="colorWheelBtn" type="button" data-color="#EF4444" aria-label="Custom color wheel" class="swatch-btn w-5 h-5 rounded-full rainbow-swatch hover:scale-110 transition-transform duration-state-change"></button>
+        </div>
+
+        <span class="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true"></span>
+
+        <!-- Pen / Highlighter / Pencil Tools -->
+        <div class="flex items-center gap-gutter-xs" role="group" aria-label="Drawing tool">
+          <button type="button" data-tool="highlighter" aria-label="Highlighter" class="tool-btn w-8 h-8 rounded-full flex items-center justify-center text-ink-yellow hover:bg-dark-surface-container-highest transition-colors duration-state-change">
+            <i data-lucide="highlighter" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button id="penMenuTrigger" type="button" data-tool="pen" aria-label="Pen options" class="tool-btn w-8 h-8 rounded-full flex items-center justify-center text-ink-red bg-dark-surface-container-highest transition-colors duration-state-change">
+            <i data-lucide="pencil" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" data-tool="fineliner" aria-label="Fineliner" class="tool-btn w-8 h-8 rounded-full flex items-center justify-center text-ink-blue hover:bg-dark-surface-container-highest transition-colors duration-state-change">
+            <i data-lucide="pen-line" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <!-- Stroke Widths -->
+        <div class="flex items-center gap-gutter-xs" role="group" aria-label="Stroke width">
+          <button type="button" data-width="2" aria-label="Thin stroke" class="width-btn w-7 h-7 rounded-full flex items-center justify-center hover:bg-dark-surface-container-highest">
+            <span class="w-4 h-0.5 rounded-full bg-dark-primary"></span>
+          </button>
+          <button type="button" data-width="4" aria-label="Medium stroke" class="width-btn w-7 h-7 rounded-full flex items-center justify-center bg-dark-surface-container-highest">
+            <span class="w-4 h-1 rounded-full bg-dark-primary"></span>
+          </button>
+          <button type="button" data-width="8" aria-label="Thick stroke" class="width-btn w-7 h-7 rounded-full flex items-center justify-center hover:bg-dark-surface-container-highest">
+            <span class="w-4 h-1.5 rounded-full bg-dark-primary"></span>
+          </button>
+        </div>
+
+        <span class="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true"></span>
+
+        <!-- Utility Tools (Lasso, Shapes, Math, Attach, Link, Layers, Page, Mic, REC) -->
+        <div class="flex items-center gap-gutter-xs">
+          <button type="button" aria-label="Lasso select" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="lasso" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Shapes" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="shapes" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Math formula" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="sigma" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button id="attachMenuBtn" data-component-id="button-toolbar-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Attach file" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest active:scale-95 transition-colors duration-state-change">
+            <i data-lucide="paperclip" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Insert link" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="link" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Layers" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="layers" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button id="pageSorterBtn" type="button" aria-label="Page sorter" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="file-stack" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Voice memo" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="mic" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Record audio" class="px-gutter-sm h-7 rounded-sm border border-dark-outline-variant flex items-center gap-gutter-xs text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <span class="w-2 h-2 rounded-full bg-ink-red" aria-hidden="true"></span>
+            <span class="font-mono text-mono-sm" data-design-text-token="mono-sm">REC</span>
+          </button>
+        </div>
+
+        <span class="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true"></span>
+
+        <!-- Lock, Share, More -->
+        <div class="flex items-center gap-gutter-xs">
+          <button id="clearCanvasBtn" type="button" aria-label="Lock canvas" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="lock" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Share note" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="share-2" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button id="moreMenuBtn" type="button" aria-label="More options" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="more-vertical" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+
+      <!-- TYPING MODE TOOLBAR (Page 4) -->
+      <div id="typingToolbar" hidden role="toolbar" aria-label="Typing formatting tools" class="max-w-full overflow-x-auto flex items-center gap-gutter-sm px-gutter-md py-gutter-xs rounded-full bg-dark-surface-container/75 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15">
+        <!-- Mode Icon + Undo/Redo -->
+        <div class="flex items-center gap-gutter-xs">
+          <button id="typingToStylusBtn" type="button" aria-label="Switch to stylus mode" title="Switch to Stylus Mode" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary bg-dark-surface-container-highest hover:bg-dark-surface-variant transition-colors duration-state-change">
+            <i data-lucide="keyboard" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" onclick="document.execCommand(&#39;undo&#39;)" aria-label="Undo text" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="undo-2" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" onclick="document.execCommand(&#39;redo&#39;)" aria-label="Redo text" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="redo-2" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <span class="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true"></span>
+
+        <!-- Underline / Highlight / Text Format Badges -->
+        <div class="flex items-center gap-gutter-xs">
+          <button type="button" onclick="document.execCommand(&#39;underline&#39;)" aria-label="Underline" class="w-7 h-7 rounded-sm border border-dark-outline-variant flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest">
+            <span class="font-label text-label-md underline" data-design-text-token="label-md">U</span>
+          </button>
+          <button type="button" onclick="document.execCommand(&#39;foreColor&#39;, false, &#39;#EF4444&#39;)" aria-label="Red text highlight" class="w-7 h-7 rounded-sm bg-ink-red flex items-center justify-center text-dark-primary">
+            <span class="font-label text-label-md underline" data-design-text-token="label-md">U</span>
+          </button>
+          <button type="button" onclick="document.execCommand(&#39;foreColor&#39;, false, &#39;#FFFFFF&#39;)" aria-label="White text" class="w-7 h-7 rounded-sm bg-dark-primary flex items-center justify-center text-dark-on-primary">
+            <span class="font-label text-label-md underline" data-design-text-token="label-md">U</span>
+          </button>
+          <button type="button" onclick="document.execCommand(&#39;bold&#39;)" aria-label="Text case and bold" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <span class="font-label text-label-lg" data-design-text-token="label-lg">Aa</span>
+          </button>
+        </div>
+
+        <!-- Checklist, Bullet List, Align, Line Spacing -->
+        <div class="flex items-center gap-gutter-xs">
+          <button type="button" id="insertChecklistBtn" aria-label="Insert checklist" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="check-square" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" onclick="document.execCommand(&#39;insertUnorderedList&#39;)" aria-label="Bulleted list" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="list" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" onclick="document.execCommand(&#39;justifyLeft&#39;)" aria-label="Align text" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="align-left" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Line spacing" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="arrow-up-down" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+        </div>
+
+        <span class="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true"></span>
+
+        <!-- Heading 03 Dropdown + Font | Size 15 Pill -->
+        <div class="flex items-center gap-gutter-sm">
+          <button id="headingCycleBtn" type="button" class="px-gutter-md py-gutter-xs rounded-full border border-dark-outline-variant bg-dark-surface-container-low text-dark-primary flex items-center gap-gutter-xs hover:bg-dark-surface-container-highest transition-colors duration-state-change">
+            <span id="headingLabel" class="font-label text-label-md whitespace-nowrap" data-design-text-token="label-md">Heading 03</span>
+            <i data-lucide="chevron-down" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+
+          <div class="px-gutter-md py-gutter-xs rounded-full border border-dark-outline-variant bg-dark-surface-container-low text-dark-primary flex items-center gap-gutter-sm">
+            <span class="font-label text-label-md" data-design-text-token="label-md">Font</span>
+            <span class="h-3.5 w-px bg-dark-outline-variant" aria-hidden="true"></span>
+            <button id="fontSizeStepBtn" type="button" class="font-mono text-mono-sm tabular-nums text-dark-primary hover:text-dark-secondary" title="Click to adjust size">
+              <span data-design-text-token="mono-sm">Size <span id="fontSizeVal">15</span></span>
+            </button>
+          </div>
+        </div>
+
+        <span class="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true"></span>
+
+        <!-- Superscript, Table, Link, Mic, Layers, Page, Share, More -->
+        <div class="flex items-center gap-gutter-xs">
+          <button type="button" onclick="document.execCommand(&#39;superscript&#39;)" aria-label="Superscript" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <span class="font-label text-label-md" data-design-text-token="label-md">X²</span>
+          </button>
+          <button type="button" aria-label="Insert table" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="table" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Insert link" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="link" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Voice dictation" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="mic" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Layers" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="layers" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Page view" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="file-stack" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="Share document" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="share-2" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+          <button type="button" aria-label="More options" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest">
+            <i data-lucide="more-vertical" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Dual-Layer Interactive Workspace (Typed Document + Stylus Ink Overlay) -->
+    <main id="editorSheet" class="w-full max-w-4xl flex-1 relative rounded-xl bg-dark-surface-container-low/85 backdrop-blur-lg border border-dark-outline-variant/60 p-gutter-xl overflow-hidden min-h-[620px]">
+      <!-- Layer 1: Rich-Text Typing Sheet -->
+      <div id="typingLayer" contenteditable="false" class="editor-sheet relative z-0 flex flex-col gap-gutter-md max-w-prose text-dark-on-surface">
+        <h1 class="font-headline text-headline-lg text-dark-primary" data-design-text-token="headline-lg">Architecture &amp; Ink Sync</h1>
+        <p class="font-body text-body-lg text-dark-on-surface text-pretty" data-design-text-token="body-lg">
+          Switch freely between Typing Mode and Stylus Mode using the top toolbar. Typed paragraphs stay crisp and searchable while freehand strokes layer cleanly above.
+        </p>
+        <h2 class="font-headline text-headline-md text-dark-primary pt-gutter-sm" data-design-text-token="headline-md">Key Milestones</h2>
+        <ul class="flex flex-col gap-gutter-sm font-body text-body-md text-dark-on-surface">
+          <li class="flex items-center gap-gutter-sm">
+            <i data-lucide="check-square" aria-hidden="true" class="w-4 h-4 text-dark-secondary"></i>
+            <span data-design-text-token="body-md">Low-latency pointer &amp; stylus stroke capture</span>
+          </li>
+          <li class="flex items-center gap-gutter-sm">
+            <i data-lucide="square" aria-hidden="true" class="w-4 h-4 text-dark-on-surface-variant"></i>
+            <span data-design-text-token="body-md">Inline heading and font size controls (Heading 03 · Size 15)</span>
+          </li>
+        </ul>
+      </div>
+
+      <!-- Layer 2: Interactive Stylus Drawing Canvas -->
+      <canvas id="inkCanvas" class="absolute inset-0 w-full h-full z-10 cursor-crosshair touch-none"></canvas>
+    </main>
+
+    <!-- 1. 3-Dot Menu Popover (3dot menue page.png) -->
+    <div id="moreMenuPopover" hidden role="menu" aria-label="Note options" class="fixed top-20 right-8 z-40 w-72 rounded-xl bg-dark-surface-container/90 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 p-gutter-md flex flex-col gap-gutter-xs shadow-2xl">
+      <button type="button" role="menuitem" class="w-full text-left px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change"><span class="font-body text-body-md" data-design-text-token="body-md">Search</span></button>
+      <button id="openNoteStyleBtn" type="button" role="menuitem" class="w-full text-left px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change"><span class="font-body text-body-md" data-design-text-token="body-md">Note style</span></button>
+      <button id="openPageSettingsBtn" type="button" role="menuitem" class="w-full text-left px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change"><span class="font-body text-body-md" data-design-text-token="body-md">Page settings</span></button>
+      <div class="my-gutter-xs border-t border-dashed border-dark-outline-variant/60"></div>
+      <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest flex items-center justify-between transition-colors duration-state-change">
+        <span class="font-body text-body-md" data-design-text-token="body-md">Add note to</span>
+        <i data-lucide="chevron-right" aria-hidden="true" class="w-4 h-4 text-dark-on-surface-variant"></i>
+      </button>
+      <button type="button" role="menuitem" class="w-full px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest flex items-center justify-between transition-colors duration-state-change">
+        <span class="font-body text-body-md" data-design-text-token="body-md">Collaborate</span>
+        <i data-lucide="chevron-right" aria-hidden="true" class="w-4 h-4 text-dark-on-surface-variant"></i>
+      </button>
+      <button type="button" role="menuitem" class="w-full text-left px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change"><span class="font-body text-body-md" data-design-text-token="body-md">Add tags</span></button>
+      <button type="button" role="menuitem" class="w-full text-left px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change"><span class="font-body text-body-md" data-design-text-token="body-md">Save as</span></button>
+      <button type="button" role="menuitem" class="w-full text-left px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change"><span class="font-body text-body-md" data-design-text-token="body-md">Turn on finger drawing</span></button>
+      <button type="button" role="menuitem" class="w-full text-left px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change"><span class="font-body text-body-md" data-design-text-token="body-md">Turn on Maths solver</span></button>
+      <div class="my-gutter-xs border-t border-dashed border-dark-outline-variant/60"></div>
+      <div class="flex items-center justify-around pt-gutter-xs">
+        <button type="button" aria-label="Favorite" class="w-9 h-9 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"><i data-lucide="star" aria-hidden="true" class="w-5 h-5"></i></button>
+        <button type="button" aria-label="Lock" class="w-9 h-9 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"><i data-lucide="lock" aria-hidden="true" class="w-5 h-5"></i></button>
+        <button type="button" aria-label="Share" class="w-9 h-9 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"><i data-lucide="share-2" aria-hidden="true" class="w-5 h-5"></i></button>
+        <button type="button" aria-label="Print" class="w-9 h-9 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"><i data-lucide="printer" aria-hidden="true" class="w-5 h-5"></i></button>
+        <button type="button" aria-label="Delete" class="w-9 h-9 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"><i data-lucide="trash-2" aria-hidden="true" class="w-5 h-5"></i></button>
+      </div>
+    </div>
+
+    <!-- 5. Attachment Menu Popover (SmartSelect_20261216_160324_Samsung Notes.png) -->
+    <div id="attachMenuPopover" hidden role="menu" aria-label="Insert attachment" class="fixed top-20 right-48 z-40 w-64 rounded-xl bg-dark-surface-container/90 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 p-gutter-md flex flex-col gap-gutter-xs shadow-2xl">
+      <button type="button" role="menuitem" data-component-id="button-menu-item" data-component-type="button" data-component-variant="tertiary" class="attach-item-btn w-full px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-md transition-colors duration-state-change">
+        <i data-lucide="file-text" aria-hidden="true" class="w-5 h-5 text-dark-on-surface"></i>
+        <span class="font-body text-body-md" data-design-text-token="body-md">PDF</span>
+      </button>
+      <button type="button" role="menuitem" data-component-id="button-menu-item" data-component-type="button" data-component-variant="tertiary" class="attach-item-btn w-full px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-md transition-colors duration-state-change">
+        <i data-lucide="mic" aria-hidden="true" class="w-5 h-5 text-dark-on-surface"></i>
+        <span class="font-body text-body-md" data-design-text-token="body-md">Voice recording</span>
+      </button>
+      <div class="my-gutter-xs border-t border-dashed border-dark-outline-variant/60"></div>
+      <button type="button" role="menuitem" data-component-id="button-menu-item" data-component-type="button" data-component-variant="tertiary" class="attach-item-btn w-full px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-md transition-colors duration-state-change">
+        <i data-lucide="image" aria-hidden="true" class="w-5 h-5 text-dark-on-surface"></i>
+        <span class="font-body text-body-md" data-design-text-token="body-md">Image</span>
+      </button>
+      <button type="button" role="menuitem" data-component-id="button-menu-item" data-component-type="button" data-component-variant="tertiary" class="attach-item-btn w-full px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-md transition-colors duration-state-change">
+        <i data-lucide="camera" aria-hidden="true" class="w-5 h-5 text-dark-on-surface"></i>
+        <span class="font-body text-body-md" data-design-text-token="body-md">Camera</span>
+      </button>
+      <button type="button" role="menuitem" data-component-id="button-menu-item" data-component-type="button" data-component-variant="tertiary" class="attach-item-btn w-full px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-md transition-colors duration-state-change">
+        <i data-lucide="scan-line" aria-hidden="true" class="w-5 h-5 text-dark-on-surface"></i>
+        <span class="font-body text-body-md" data-design-text-token="body-md">Document scan</span>
+      </button>
+      <button type="button" role="menuitem" data-component-id="button-menu-item" data-component-type="button" data-component-variant="tertiary" class="attach-item-btn w-full px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-md transition-colors duration-state-change">
+        <i data-lucide="music" aria-hidden="true" class="w-5 h-5 text-dark-on-surface"></i>
+        <span class="font-body text-body-md" data-design-text-token="body-md">Audio file</span>
+      </button>
+      <button type="button" role="menuitem" data-component-id="button-menu-item" data-component-type="button" data-component-variant="tertiary" class="attach-item-btn w-full px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-md transition-colors duration-state-change">
+        <i data-lucide="palette" aria-hidden="true" class="w-5 h-5 text-dark-on-surface"></i>
+        <span class="font-body text-body-md" data-design-text-token="body-md">Drawing</span>
+      </button>
+      <button type="button" role="menuitem" data-component-id="button-menu-item" data-component-type="button" data-component-variant="tertiary" class="attach-item-btn w-full px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-md transition-colors duration-state-change">
+        <i data-lucide="sticky-note" aria-hidden="true" class="w-5 h-5 text-dark-on-surface"></i>
+        <span class="font-body text-body-md" data-design-text-token="body-md">Sticky note</span>
+      </button>
+      <button type="button" role="menuitem" data-component-id="button-menu-item" data-component-type="button" data-component-variant="tertiary" class="attach-item-btn w-full px-gutter-md py-gutter-sm rounded-sm text-dark-primary hover:bg-dark-surface-container-highest flex items-center gap-gutter-md transition-colors duration-state-change">
+        <i data-lucide="table" aria-hidden="true" class="w-5 h-5 text-dark-on-surface"></i>
+        <span class="font-body text-body-md" data-design-text-token="body-md">Table</span>
+      </button>
+    </div>
+
+    <!-- 2. Page Sorter Drawer (Page sorter.png + Page sorter _ 3dot menu.png) -->
+    <aside id="pageSorterDrawer" hidden aria-label="Page sorter" class="fixed top-20 left-6 bottom-6 z-40 w-80 rounded-xl bg-dark-surface-container/90 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 p-gutter-md flex flex-col gap-gutter-md shadow-2xl">
+      <header class="flex items-center justify-between gap-gutter-sm">
+        <span id="pageCounterText" class="font-mono text-mono-sm tabular-nums text-dark-primary" data-design-text-token="mono-sm">1/4</span>
+        <div class="flex items-center gap-gutter-sm">
+          <button type="button" class="font-label text-label-md text-dark-primary hover:text-dark-secondary"><span data-design-text-token="label-md">Select</span></button>
+          <button type="button" aria-label="Bookmarks" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"><i data-lucide="bookmark" aria-hidden="true" class="w-4 h-4"></i></button>
+          <button type="button" aria-label="Search pages" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"><i data-lucide="search" aria-hidden="true" class="w-4 h-4"></i></button>
+          <button id="closePageSorterBtn" type="button" aria-label="Close page sorter" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:bg-dark-surface-container-highest"><i data-lucide="x" aria-hidden="true" class="w-4 h-4"></i></button>
+        </div>
+      </header>
+      <div id="pageThumbsGrid" class="grid grid-cols-2 gap-gutter-md overflow-y-auto pr-gutter-xs"></div>
+      <div id="pageItemMenu" hidden role="menu" aria-label="Page actions" class="absolute bottom-6 right-4 w-44 rounded-xl bg-dark-surface-container-high/95 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 p-gutter-sm flex flex-col gap-gutter-xs shadow-2xl">
+        <button type="button" class="page-act-btn w-full text-left px-gutter-md py-gutter-xs rounded-sm text-dark-primary hover:bg-dark-surface-container-highest"><span class="font-body text-body-md" data-design-text-token="body-md">Add page</span></button>
+        <button type="button" class="page-act-btn w-full text-left px-gutter-md py-gutter-xs rounded-sm text-dark-primary hover:bg-dark-surface-container-highest"><span class="font-body text-body-md" data-design-text-token="body-md">Copy</span></button>
+        <button type="button" class="page-act-btn w-full text-left px-gutter-md py-gutter-xs rounded-sm text-dark-primary hover:bg-dark-surface-container-highest"><span class="font-body text-body-md" data-design-text-token="body-md">Cut</span></button>
+        <button type="button" class="page-act-btn w-full text-left px-gutter-md py-gutter-xs rounded-sm text-dark-primary hover:bg-dark-surface-container-highest"><span class="font-body text-body-md" data-design-text-token="body-md">Delete</span></button>
+        <button type="button" class="page-act-btn w-full text-left px-gutter-md py-gutter-xs rounded-sm text-dark-primary hover:bg-dark-surface-container-highest"><span class="font-body text-body-md" data-design-text-token="body-md">Share</span></button>
+        <button type="button" class="page-act-btn w-full text-left px-gutter-md py-gutter-xs rounded-sm text-dark-primary hover:bg-dark-surface-container-highest"><span class="font-body text-body-md" data-design-text-token="body-md">Save as</span></button>
+      </div>
+    </aside>
+
+    <!-- 3. Colour Switch Popover (Colour switch.png) -->
+    <div id="colourSwitchPopover" hidden role="dialog" aria-label="Color picker" class="fixed top-20 left-1/3 z-40 w-80 rounded-xl bg-dark-surface-container/90 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 p-gutter-md flex flex-col gap-gutter-md shadow-2xl">
+      <div class="grid grid-cols-2 p-gutter-xs rounded-full bg-dark-surface-container-low border border-dark-outline-variant/60">
+        <button type="button" class="py-gutter-xs rounded-full bg-dark-surface-container-highest text-dark-primary font-label text-label-md"><span data-design-text-token="label-md">Swatches</span></button>
+        <button type="button" class="py-gutter-xs rounded-full text-dark-on-surface-variant font-label text-label-md"><span data-design-text-token="label-md">Spectrum</span></button>
+      </div>
+      <div id="colourGrid" class="grid grid-cols-10 gap-0.5 rounded-sm overflow-hidden"></div>
+      <div class="flex items-center justify-between gap-gutter-sm">
+        <span id="colourPreviewChip" class="w-12 h-8 rounded-sm border border-dark-outline-variant/60" style="background-color: #FFFA99;"></span>
+        <div class="flex items-center gap-gutter-md font-mono text-mono-sm tabular-nums">
+          <div class="flex flex-col items-center"><span class="font-label text-label-md text-dark-on-surface-variant" data-design-text-token="label-md">Hex</span><span id="hexReadout" class="text-dark-primary" data-design-text-token="mono-sm">#FFFA99</span></div>
+          <div class="flex flex-col items-center"><span class="font-label text-label-md text-dark-on-surface-variant" data-design-text-token="label-md">Red</span><span id="rReadout" class="text-dark-primary" data-design-text-token="mono-sm">255</span></div>
+          <div class="flex flex-col items-center"><span class="font-label text-label-md text-dark-on-surface-variant" data-design-text-token="label-md">Green</span><span id="gReadout" class="text-dark-primary" data-design-text-token="mono-sm">250</span></div>
+          <div class="flex flex-col items-center"><span class="font-label text-label-md text-dark-on-surface-variant" data-design-text-token="label-md">Blue</span><span id="bReadout" class="text-dark-primary" data-design-text-token="mono-sm">153</span></div>
+        </div>
+      </div>
+      <div class="border-t border-dashed border-dark-outline-variant/60"></div>
+      <div class="flex items-center justify-between gap-gutter-sm">
+        <div class="flex items-center gap-gutter-sm">
+          <button type="button" data-pick="#000000" class="quick-pick-btn w-7 h-7 rounded-full border border-dark-outline-variant/60" style="background-color: #000000;" aria-label="Black"></button>
+          <button type="button" data-pick="#4D2400" class="quick-pick-btn w-7 h-7 rounded-full border border-dark-outline-variant/60" style="background-color: #4D2400;" aria-label="Brown"></button>
+          <button type="button" data-pick="#FFAA2B" class="quick-pick-btn w-7 h-7 rounded-full border border-dark-outline-variant/60" style="background-color: #FFAA2B;" aria-label="Amber"></button>
+          <button type="button" data-pick="#3BFF82" class="quick-pick-btn w-7 h-7 rounded-full border border-dark-outline-variant/60" style="background-color: #3BFF82;" aria-label="Mint"></button>
+          <button type="button" data-pick="#660000" class="quick-pick-btn w-7 h-7 rounded-full border border-dark-outline-variant/60" style="background-color: #660000;" aria-label="Burgundy"></button>
+        </div>
+        <i data-lucide="pipette" aria-hidden="true" class="w-5 h-5 text-dark-primary"></i>
+      </div>
+      <div class="flex items-center justify-around pt-gutter-xs border-t border-dark-outline-variant/40">
+        <button id="cancelColourBtn" type="button" class="font-label text-label-lg text-dark-on-surface-variant hover:text-dark-primary"><span data-design-text-token="label-lg">Cancel</span></button>
+        <span class="h-4 w-px bg-dark-outline-variant/60" aria-hidden="true"></span>
+        <button id="doneColourBtn" type="button" class="font-label text-label-lg text-dark-primary hover:text-dark-secondary"><span data-design-text-token="label-lg">Done</span></button>
+      </div>
+    </div>
+
+    <!-- 4. Pen Menu Popover (Pen menu.png) -->
+    <div id="penMenuPopover" hidden role="dialog" aria-label="Pen settings" class="fixed top-20 left-1/2 -translate-x-1/2 z-40 w-80 rounded-xl bg-dark-surface-container/90 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 p-gutter-md flex flex-col gap-gutter-md shadow-2xl">
+      <div class="flex items-center justify-between">
+        <div class="flex items-center gap-gutter-sm">
+          <i data-lucide="pencil" aria-hidden="true" class="w-5 h-5 text-dark-primary"></i>
+          <i data-lucide="star" aria-hidden="true" class="w-5 h-5 text-dark-primary"></i>
+        </div>
+        <button id="closePenMenuBtn" type="button" aria-label="Close pen menu" class="w-8 h-8 rounded-full bg-dark-surface-container-highest flex items-center justify-center text-dark-primary">
+          <i data-lucide="x" aria-hidden="true" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <!-- 5 Pen Types -->
+      <div class="grid grid-cols-5 gap-gutter-xs">
+        <button type="button" data-pentype="fountain" class="pen-style-btn py-gutter-sm rounded-md bg-dark-surface-container-highest text-dark-primary flex flex-col items-center gap-gutter-xs">
+          <i data-lucide="pen" aria-hidden="true" class="w-5 h-5"></i>
+          <span class="font-label text-label-md" data-design-text-token="label-md">Fountain</span>
+        </button>
+        <button type="button" data-pentype="calligraphy" class="pen-style-btn py-gutter-sm rounded-md text-dark-on-surface-variant hover:bg-dark-surface-container-high flex flex-col items-center gap-gutter-xs">
+          <i data-lucide="pen-tool" aria-hidden="true" class="w-5 h-5"></i>
+          <span class="font-label text-label-md" data-design-text-token="label-md">Nib</span>
+        </button>
+        <button type="button" data-pentype="fineliner" class="pen-style-btn py-gutter-sm rounded-md text-dark-on-surface-variant hover:bg-dark-surface-container-high flex flex-col items-center gap-gutter-xs">
+          <i data-lucide="pencil" aria-hidden="true" class="w-5 h-5"></i>
+          <span class="font-label text-label-md" data-design-text-token="label-md">Fine</span>
+        </button>
+        <button type="button" data-pentype="pencil" class="pen-style-btn py-gutter-sm rounded-md text-dark-on-surface-variant hover:bg-dark-surface-container-high flex flex-col items-center gap-gutter-xs">
+          <i data-lucide="pen-line" aria-hidden="true" class="w-5 h-5"></i>
+          <span class="font-label text-label-md" data-design-text-token="label-md">Pencil</span>
+        </button>
+        <button type="button" data-pentype="brush" class="pen-style-btn py-gutter-sm rounded-md text-dark-on-surface-variant hover:bg-dark-surface-container-high flex flex-col items-center gap-gutter-xs">
+          <i data-lucide="brush" aria-hidden="true" class="w-5 h-5"></i>
+          <span class="font-label text-label-md" data-design-text-token="label-md">Brush</span>
+        </button>
+      </div>
+      <!-- Thickness Stepper -->
+      <div class="flex items-center justify-between gap-gutter-sm">
+        <button id="penSizeMinus" type="button" aria-label="Decrease stroke size" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"><i data-lucide="minus" aria-hidden="true" class="w-5 h-5"></i></button>
+        <div class="flex-1 h-7 rounded-full bg-dark-surface-container-highest px-gutter-sm flex items-center justify-between">
+          <span id="penSizeVal" class="w-6 h-6 rounded-full bg-dark-outline text-dark-surface-container-lowest font-mono text-mono-sm tabular-nums flex items-center justify-center" data-design-text-token="mono-sm">7</span>
+          <span class="text-dark-on-surface-variant text-label-md">• • • • • • • •</span>
+        </div>
+        <button id="penSizePlus" type="button" aria-label="Increase stroke size" class="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"><i data-lucide="plus" aria-hidden="true" class="w-5 h-5"></i></button>
+      </div>
+      <!-- Straighten Lines Toggle -->
+      <div class="flex items-center justify-between">
+        <span class="font-body text-body-md text-dark-primary" data-design-text-token="body-md">Straighten lines</span>
+        <button id="straightenToggle" type="button" role="switch" aria-checked="false" class="w-11 h-6 rounded-full bg-dark-surface-container-highest p-0.5 flex items-center transition-colors duration-state-change">
+          <span class="w-5 h-5 rounded-full bg-dark-primary transition-transform duration-state-change"></span>
+        </button>
+      </div>
+      <!-- Pen Color Palette Row -->
+      <div class="flex items-center justify-between gap-gutter-xs">
+        <button type="button" data-pencol="#B8C96D" class="pen-col-btn w-6 h-6 rounded-full" style="background-color: #B8C96D;" aria-label="Sage"></button>
+        <button type="button" data-pencol="#96D6C9" class="pen-col-btn w-6 h-6 rounded-full" style="background-color: #96D6C9;" aria-label="Aqua"></button>
+        <button type="button" data-pencol="#F3C778" class="pen-col-btn w-6 h-6 rounded-full" style="background-color: #F3C778;" aria-label="Sand"></button>
+        <button type="button" data-pencol="#EF865D" class="pen-col-btn w-6 h-6 rounded-full" style="background-color: #EF865D;" aria-label="Coral"></button>
+        <button type="button" data-pencol="#5C74B8" class="pen-col-btn w-6 h-6 rounded-full" style="background-color: #5C74B8;" aria-label="Cobalt"></button>
+        <button type="button" data-pencol="#8E79D1" class="pen-col-btn w-6 h-6 rounded-full" style="background-color: #8E79D1;" aria-label="Lavender"></button>
+        <button type="button" data-pencol="#C77DC7" class="pen-col-btn w-6 h-6 rounded-full" style="background-color: #C77DC7;" aria-label="Orchid"></button>
+        <button type="button" data-pencol="#D65E4A" class="pen-col-btn w-6 h-6 rounded-full" style="background-color: #D65E4A;" aria-label="Terracotta"></button>
+        <button type="button" data-pencol="#000000" class="pen-col-btn w-6 h-6 rounded-full rainbow-swatch p-0.5 flex items-center justify-center" aria-label="Black"><span class="w-full h-full rounded-full bg-dark-surface-container-lowest block"></span></button>
+      </div>
+    </div>
+
+    <!-- 6. Note Style Modal (Page & Cover tabs) -->
+    <div id="noteStyleModal" hidden role="dialog" aria-modal="true" aria-labelledby="noteStyleTitle" class="fixed inset-0 z-50 flex items-center justify-center bg-dark-surface-dim/60 backdrop-blur-sm p-gutter-lg">
+      <div class="w-full max-w-md rounded-xl bg-dark-surface-container/90 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 p-gutter-lg flex flex-col gap-gutter-md shadow-2xl">
+        <header class="flex items-center justify-between">
+          <h2 id="noteStyleTitle" class="font-headline text-headline-md text-dark-primary" data-design-text-token="headline-md">Note style</h2>
+          <button id="closeNoteStyleBtn" type="button" aria-label="Close note style" class="w-8 h-8 rounded-full bg-dark-surface-container-highest flex items-center justify-center text-dark-primary hover:bg-dark-surface-variant transition-colors duration-state-change">
+            <i data-lucide="x" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+        </header>
+
+        <!-- Cover vs Page Top Selector -->
+        <div class="grid grid-cols-2 gap-gutter-md">
+          <button id="styleTabCoverBtn" type="button" aria-pressed="false" class="flex flex-col items-center gap-gutter-xs group">
+            <div id="styleCoverCard" class="relative w-full h-36 rounded-lg bg-dark-surface-container-high border border-dark-outline-variant/60 flex items-center justify-center overflow-hidden transition-colors duration-state-change group-hover:border-dark-primary/40">
+              <div id="coverEmptyState" class="w-9 h-9 rounded-full bg-dark-surface-container-highest flex items-center justify-center text-dark-on-surface-variant">
+                <i data-lucide="plus" aria-hidden="true" class="w-5 h-5"></i>
+              </div>
+              <div id="coverSelectedPreview" hidden class="w-24 h-28 rounded-sm bg-dark-primary-container text-dark-surface-container-lowest flex flex-col overflow-hidden shadow-lg">
+                <div class="h-9 bg-dark-secondary-container flex items-center justify-end px-gutter-xs">
+                  <i data-lucide="smile" aria-hidden="true" class="w-3.5 h-3.5 text-dark-primary"></i>
+                </div>
+                <div class="flex-1 p-gutter-xs flex items-center">
+                  <span class="font-label text-label-md text-dark-on-primary-container" data-design-text-token="label-md">Summary</span>
+                </div>
+              </div>
+            </div>
+            <span id="styleTabCoverLabel" class="font-label text-label-md text-dark-on-surface-variant" data-design-text-token="label-md">Add cover</span>
+          </button>
+
+          <button id="styleTabPageBtn" type="button" aria-pressed="true" class="flex flex-col items-center gap-gutter-xs group">
+            <div id="stylePageCard" class="w-full h-36 rounded-lg bg-dark-surface-container-highest border border-dark-primary/30 flex items-center justify-center transition-colors duration-state-change">
+              <div class="w-24 h-28 rounded-sm bg-dark-surface-container-low border border-dark-outline-variant/60 shadow-lg"></div>
+            </div>
+            <span id="styleTabPageLabel" class="font-label text-label-md text-dark-primary" data-design-text-token="label-md">Page</span>
+          </button>
+        </div>
+
+        <!-- Page Templates Panel -->
+        <div id="noteStylePagePanel" class="rounded-lg bg-dark-surface-container-low/80 border border-dark-outline-variant/50 p-gutter-md flex flex-col gap-gutter-md">
+          <div class="flex items-center justify-between gap-gutter-xs overflow-x-auto">
+            <button type="button" data-pagecat="basic" class="page-cat-btn px-gutter-md py-gutter-xs rounded-full bg-dark-surface-container-highest text-dark-primary font-label text-label-md transition-colors duration-state-change" data-design-text-token="label-md">Basic</button>
+            <button type="button" data-pagecat="academic" class="page-cat-btn px-gutter-sm py-gutter-xs rounded-full text-dark-on-surface-variant hover:text-dark-primary font-label text-label-md transition-colors duration-state-change" data-design-text-token="label-md">Academic</button>
+            <button type="button" data-pagecat="planners" class="page-cat-btn px-gutter-sm py-gutter-xs rounded-full text-dark-on-surface-variant hover:text-dark-primary font-label text-label-md transition-colors duration-state-change" data-design-text-token="label-md">Planners</button>
+            <button type="button" data-pagecat="journals" class="page-cat-btn px-gutter-sm py-gutter-xs rounded-full text-dark-on-surface-variant hover:text-dark-primary font-label text-label-md transition-colors duration-state-change" data-design-text-token="label-md">Journals</button>
+            <button type="button" data-pagecat="creative" class="page-cat-btn px-gutter-sm py-gutter-xs rounded-full text-dark-on-surface-variant hover:text-dark-primary font-label text-label-md transition-colors duration-state-change" data-design-text-token="label-md">Creative</button>
+          </div>
+
+          <div class="grid grid-cols-3 gap-gutter-md">
+            <button type="button" data-template="blank" class="page-tpl-btn flex flex-col items-center gap-gutter-xs group">
+              <div class="tpl-frame w-full h-24 rounded-sm bg-dark-surface-container-lowest border-2 border-ink-blue transition-colors duration-state-change"></div>
+              <span class="font-label text-label-md text-dark-primary text-center" data-design-text-token="label-md">Blank page</span>
+            </button>
+            <button type="button" data-template="lined" class="page-tpl-btn flex flex-col items-center gap-gutter-xs group">
+              <div class="tpl-frame w-full h-24 rounded-sm bg-dark-surface-container-lowest border border-dark-outline-variant/60 p-gutter-xs flex flex-col justify-between transition-colors duration-state-change">
+                <span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span>
+              </div>
+              <span class="font-label text-label-md text-dark-on-surface-variant group-hover:text-dark-primary text-center" data-design-text-token="label-md">Lined</span>
+            </button>
+            <button type="button" data-template="lined-narrow" class="page-tpl-btn flex flex-col items-center gap-gutter-xs group">
+              <div class="tpl-frame w-full h-24 rounded-sm bg-dark-surface-container-lowest border border-dark-outline-variant/60 p-gutter-xs flex flex-col justify-between transition-colors duration-state-change">
+                <span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span>
+              </div>
+              <span class="font-label text-label-md text-dark-on-surface-variant group-hover:text-dark-primary text-center" data-design-text-token="label-md">Lined (narrow)</span>
+            </button>
+            <button type="button" data-template="lined-wide" class="page-tpl-btn flex flex-col items-center gap-gutter-xs group">
+              <div class="tpl-frame w-full h-24 rounded-sm bg-dark-surface-container-lowest border border-dark-outline-variant/60 p-gutter-xs flex flex-col justify-between transition-colors duration-state-change">
+                <span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span><span class="w-full h-px bg-dark-outline-variant/50"></span>
+              </div>
+              <span class="font-label text-label-md text-dark-on-surface-variant group-hover:text-dark-primary text-center" data-design-text-token="label-md">Lined (wide)</span>
+            </button>
+            <button type="button" data-template="grid" class="page-tpl-btn flex flex-col items-center gap-gutter-xs group">
+              <div class="tpl-frame w-full h-24 rounded-sm bg-dark-surface-container-lowest border border-dark-outline-variant/60 overflow-hidden grid grid-cols-5 grid-rows-5 transition-colors duration-state-change">
+                <span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-b border-dark-outline-variant/30"></span>
+                <span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-b border-dark-outline-variant/30"></span>
+                <span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-b border-dark-outline-variant/30"></span>
+                <span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-r border-b border-dark-outline-variant/30"></span><span class="border-b border-dark-outline-variant/30"></span>
+                <span class="border-r border-dark-outline-variant/30"></span><span class="border-r border-dark-outline-variant/30"></span><span class="border-r border-dark-outline-variant/30"></span><span class="border-r border-dark-outline-variant/30"></span><span></span>
+              </div>
+              <span class="font-label text-label-md text-dark-on-surface-variant group-hover:text-dark-primary text-center" data-design-text-token="label-md">Grid</span>
+            </button>
+            <button type="button" data-template="grid-narrow" class="page-tpl-btn flex flex-col items-center gap-gutter-xs group">
+              <div class="tpl-frame w-full h-24 rounded-sm bg-dark-surface-container-lowest border border-dark-outline-variant/60 overflow-hidden grid grid-cols-7 grid-rows-7 transition-colors duration-state-change">
+                <span class="border-r border-b border-dark-outline-variant/25"></span><span class="border-r border-b border-dark-outline-variant/25"></span><span class="border-r border-b border-dark-outline-variant/25"></span><span class="border-r border-b border-dark-outline-variant/25"></span><span class="border-r border-b border-dark-outline-variant/25"></span><span class="border-r border-b border-dark-outline-variant/25"></span><span class="border-b border-dark-outline-variant/25"></span>
+                <span class="border-r border-b border-dark-outline-variant/25"></span><span class="border-r border-b border-dark-outline-variant/25"></span><span class="border-r border-b border-dark-outline-variant/25"></span><span class="border-r border-b border-dark-outline-variant/25"></span><span class="border-r border-b border-dark-outline-variant/25"></span><span class="border-r border-b border-dark-outline-variant/25"></span><span class="border-b border-dark-outline-variant/25"></span>
+              </div>
+              <span class="font-label text-label-md text-dark-on-surface-variant group-hover:text-dark-primary text-center" data-design-text-token="label-md">Grid (narrow)</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Cover Templates Panel -->
+        <div id="noteStyleCoverPanel" hidden class="rounded-lg bg-dark-surface-container-low/80 border border-dark-outline-variant/50 p-gutter-md flex flex-col gap-gutter-md">
+          <div class="grid grid-cols-3 gap-gutter-xs p-gutter-xs rounded-full bg-dark-surface-container border border-dark-outline-variant/40">
+            <button type="button" data-covercat="pattern" class="cover-cat-btn py-gutter-xs rounded-full text-dark-on-surface-variant hover:text-dark-primary font-label text-label-md" data-design-text-token="label-md">Pattern</button>
+            <button type="button" data-covercat="illustration" class="cover-cat-btn py-gutter-xs rounded-full text-dark-on-surface-variant hover:text-dark-primary font-label text-label-md" data-design-text-token="label-md">Illustration</button>
+            <button type="button" data-covercat="text" class="cover-cat-btn py-gutter-xs rounded-full bg-dark-surface-container-highest text-dark-primary font-label text-label-md" data-design-text-token="label-md">Text</button>
+          </div>
+
+          <div class="flex flex-col gap-gutter-sm">
+            <span class="font-label text-label-md text-dark-on-surface-variant" data-design-text-token="label-md">Cover</span>
+            <div class="flex items-center justify-between gap-gutter-xs">
+              <button type="button" data-coverpal="cobalt" aria-label="Cobalt cover palette" class="cover-pal-btn w-7 h-7 rounded-full ring-2 ring-dark-primary ring-offset-2 ring-offset-dark-surface-container-low overflow-hidden flex">
+                <span class="w-1/2 h-full bg-dark-primary-container"></span><span class="w-1/2 h-full bg-dark-secondary-container"></span>
+              </button>
+              <button type="button" data-coverpal="sage" aria-label="Sage cover palette" class="cover-pal-btn w-7 h-7 rounded-full overflow-hidden flex opacity-85 hover:opacity-100">
+                <span class="w-1/2 h-full bg-dark-primary-container"></span><span class="w-1/2 h-full bg-ink-blue"></span>
+              </button>
+              <button type="button" data-coverpal="coral" aria-label="Coral cover palette" class="cover-pal-btn w-7 h-7 rounded-full overflow-hidden flex opacity-85 hover:opacity-100">
+                <span class="w-1/2 h-full bg-ink-red"></span><span class="w-1/2 h-full bg-dark-secondary-container"></span>
+              </button>
+              <button type="button" data-coverpal="butter" aria-label="Butter cover palette" class="cover-pal-btn w-7 h-7 rounded-full overflow-hidden flex opacity-85 hover:opacity-100">
+                <span class="w-1/2 h-full bg-ink-yellow"></span><span class="w-1/2 h-full bg-dark-outline"></span>
+              </button>
+              <button type="button" data-coverpal="charcoal" aria-label="Charcoal cover palette" class="cover-pal-btn w-7 h-7 rounded-full overflow-hidden flex opacity-85 hover:opacity-100">
+                <span class="w-1/2 h-full bg-dark-primary-container"></span><span class="w-1/2 h-full bg-dark-surface-variant"></span>
+              </button>
+              <button type="button" data-coverpal="sky" aria-label="Sky cover palette" class="cover-pal-btn w-7 h-7 rounded-full bg-dark-secondary opacity-85 hover:opacity-100"></button>
+            </div>
+
+            <div class="grid grid-cols-4 gap-gutter-sm pt-gutter-xs">
+              <button type="button" data-coverstyle="minimal" aria-label="Minimal cover" class="cover-style-btn h-14 rounded-sm bg-dark-primary-container border border-dark-outline-variant/60"></button>
+              <button type="button" data-coverstyle="spiral" aria-label="Spiral cover" class="cover-style-btn h-14 rounded-sm bg-dark-primary-container border-l-4 border-dashed border-dark-secondary-container"></button>
+              <button type="button" data-coverstyle="spine" aria-label="Spine cover" class="cover-style-btn h-14 rounded-sm bg-dark-secondary border-l-8 border-dark-secondary-container"></button>
+              <button type="button" data-coverstyle="summary" aria-label="Summary header cover" class="cover-style-btn h-14 rounded-sm bg-dark-primary-container border-2 border-dark-primary overflow-hidden flex flex-col">
+                <span class="h-5 w-full bg-dark-secondary-container block"></span>
+              </button>
+              <button type="button" data-coverstyle="wave" aria-label="Wave header cover" class="cover-style-btn h-14 rounded-sm bg-dark-primary-container overflow-hidden flex flex-col">
+                <span class="h-5 w-full bg-dark-secondary-container rounded-b-lg block"></span>
+              </button>
+              <button type="button" data-coverstyle="band" aria-label="Band header cover" class="cover-style-btn h-14 rounded-sm bg-dark-primary-container overflow-hidden flex flex-col">
+                <span class="h-4 w-full bg-dark-secondary-container block"></span>
+              </button>
+              <button type="button" data-coverstyle="frame" aria-label="Frame cover" class="cover-style-btn h-14 rounded-sm bg-dark-primary-container overflow-hidden flex flex-col">
+                <span class="h-4 w-full bg-dark-secondary/60 block"></span>
+              </button>
+              <button type="button" data-coverstyle="split" aria-label="Split cover" class="cover-style-btn h-14 rounded-sm bg-dark-primary-container overflow-hidden flex flex-col">
+                <span class="h-5 w-full bg-dark-secondary-container block"></span>
+              </button>
+            </div>
+          </div>
+
+          <div class="flex flex-col gap-gutter-xs">
+            <span class="font-label text-label-md text-dark-on-surface-variant" data-design-text-token="label-md">Stickers</span>
+            <div class="flex items-center justify-between gap-gutter-xs">
+              <button type="button" data-sticker="none" aria-label="No sticker" class="sticker-btn w-9 h-9 rounded-full bg-dark-surface-container-highest text-dark-primary flex items-center justify-center"><i data-lucide="ban" aria-hidden="true" class="w-4 h-4"></i></button>
+              <button type="button" data-sticker="note" aria-label="Note sticker" class="sticker-btn w-9 h-9 rounded-full hover:bg-dark-surface-container-highest text-ink-orange flex items-center justify-center"><i data-lucide="notebook-pen" aria-hidden="true" class="w-4 h-4"></i></button>
+              <button type="button" data-sticker="work" aria-label="Work sticker" class="sticker-btn w-9 h-9 rounded-full hover:bg-dark-surface-container-highest text-ink-yellow flex items-center justify-center"><i data-lucide="briefcase" aria-hidden="true" class="w-4 h-4"></i></button>
+              <button type="button" data-sticker="school" aria-label="Academic sticker" class="sticker-btn w-9 h-9 rounded-full hover:bg-dark-surface-container-highest text-ink-red flex items-center justify-center"><i data-lucide="graduation-cap" aria-hidden="true" class="w-4 h-4"></i></button>
+              <button type="button" data-sticker="book" aria-label="Book sticker" class="sticker-btn w-9 h-9 rounded-full hover:bg-dark-surface-container-highest text-ink-blue flex items-center justify-center"><i data-lucide="book-open" aria-hidden="true" class="w-4 h-4"></i></button>
+              <button type="button" data-sticker="list" aria-label="Shopping sticker" class="sticker-btn w-9 h-9 rounded-full hover:bg-dark-surface-container-highest text-dark-secondary flex items-center justify-center"><i data-lucide="shopping-cart" aria-hidden="true" class="w-4 h-4"></i></button>
+            </div>
+          </div>
+        </div>
+
+        <button id="applyNoteStyleBtn" type="button" class="w-full py-gutter-sm rounded-full bg-dark-surface-container-highest text-dark-primary hover:bg-dark-primary hover:text-dark-on-primary transition-colors duration-state-change">
+          <span class="font-label text-label-lg" data-design-text-token="label-lg">Apply</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- 7. Page Settings Modal (Scrolling direction + Background colour + Dark mode) -->
+    <div id="pageSettingsModal" hidden role="dialog" aria-modal="true" aria-labelledby="pageSettingsTitle" class="fixed inset-0 z-50 flex items-center justify-center bg-dark-surface-dim/60 backdrop-blur-sm p-gutter-lg">
+      <div class="w-full max-w-sm rounded-xl bg-dark-surface-container/90 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 p-gutter-lg flex flex-col gap-gutter-lg shadow-2xl">
+        <header class="flex items-center justify-between">
+          <h2 id="pageSettingsTitle" class="font-headline text-headline-md text-dark-primary" data-design-text-token="headline-md">Page settings</h2>
+          <button id="closePageSettingsBtn" type="button" aria-label="Close page settings" class="w-8 h-8 rounded-full bg-dark-surface-container-highest flex items-center justify-center text-dark-primary hover:bg-dark-surface-variant transition-colors duration-state-change">
+            <i data-lucide="x" aria-hidden="true" class="w-4 h-4"></i>
+          </button>
+        </header>
+
+        <!-- Scrolling Direction -->
+        <div class="flex flex-col gap-gutter-md">
+          <span class="font-label text-label-md text-dark-on-surface-variant" data-design-text-token="label-md">Scrolling direction</span>
+          <div class="flex flex-col gap-gutter-sm" role="radiogroup" aria-label="Scrolling direction">
+            <button type="button" data-scroll="vertical" role="radio" aria-checked="true" class="scroll-dir-btn w-full py-gutter-xs flex items-center justify-between text-left group">
+              <span class="flex items-center gap-gutter-md">
+                <i data-lucide="circle-dot" aria-hidden="true" class="scroll-radio w-5 h-5 text-ink-blue"></i>
+                <span class="font-body text-body-md text-dark-primary" data-design-text-token="body-md">Vertical</span>
+              </span>
+              <i data-lucide="gallery-vertical" aria-hidden="true" class="scroll-icon w-5 h-5 text-ink-blue"></i>
+            </button>
+            <button type="button" data-scroll="horizontal" role="radio" aria-checked="false" class="scroll-dir-btn w-full py-gutter-xs flex items-center justify-between text-left group">
+              <span class="flex items-center gap-gutter-md">
+                <i data-lucide="circle" aria-hidden="true" class="scroll-radio w-5 h-5 text-dark-on-surface-variant"></i>
+                <span class="font-body text-body-md text-dark-primary" data-design-text-token="body-md">Horizontal</span>
+              </span>
+              <i data-lucide="gallery-horizontal" aria-hidden="true" class="scroll-icon w-5 h-5 text-dark-on-surface-variant"></i>
+            </button>
+            <button type="button" data-scroll="two-page" role="radio" aria-checked="false" class="scroll-dir-btn w-full py-gutter-xs flex items-center justify-between text-left group">
+              <span class="flex items-center gap-gutter-md">
+                <i data-lucide="circle" aria-hidden="true" class="scroll-radio w-5 h-5 text-dark-on-surface-variant"></i>
+                <span class="font-body text-body-md text-dark-primary" data-design-text-token="body-md">2-page horizontal</span>
+              </span>
+              <i data-lucide="book-open" aria-hidden="true" class="scroll-icon w-5 h-5 text-dark-on-surface-variant"></i>
+            </button>
+          </div>
+        </div>
+
+        <!-- Background Colour -->
+        <div class="flex flex-col gap-gutter-sm">
+          <span class="font-label text-label-md text-dark-on-surface-variant" data-design-text-token="label-md">Background colour</span>
+          <div class="grid grid-cols-6 h-16 rounded-lg overflow-hidden border border-dark-outline-variant/60">
+            <button type="button" data-bg="transparent" aria-label="Transparent background" class="page-bg-btn bg-dark-surface-container-highest/60 flex items-center justify-center transition-all duration-state-change"></button>
+            <button type="button" data-bg="paper-white" aria-label="Paper white background" class="page-bg-btn bg-light-surface-container flex items-center justify-center transition-all duration-state-change"></button>
+            <button type="button" data-bg="warm-cream" aria-label="Warm cream background" class="page-bg-btn bg-light-tertiary-container flex items-center justify-center transition-all duration-state-change"></button>
+            <button type="button" data-bg="soft-blush" aria-label="Soft blush background" class="page-bg-btn bg-light-error-container flex items-center justify-center transition-all duration-state-change"></button>
+            <button type="button" data-bg="pale-ice" aria-label="Pale ice background" class="page-bg-btn bg-light-surface-variant flex items-center justify-center transition-all duration-state-change"></button>
+            <button type="button" data-bg="dark-ink" aria-label="Dark charcoal background" class="page-bg-btn bg-dark-surface-container-lowest flex items-center justify-center ring-2 ring-inset ring-dark-primary transition-all duration-state-change">
+              <i data-lucide="check" aria-hidden="true" class="swatch-check w-5 h-5 text-dark-primary"></i>
+            </button>
+          </div>
+          <div class="flex items-center justify-center gap-gutter-xs pt-gutter-xs" aria-hidden="true">
+            <span class="w-1.5 h-1.5 rounded-full bg-dark-on-surface-variant"></span>
+            <span class="w-1.5 h-1.5 rounded-full bg-dark-outline-variant"></span>
+            <span class="w-1.5 h-1.5 rounded-full bg-dark-outline-variant"></span>
+          </div>
+        </div>
+
+        <!-- Adjust Colour in Dark Mode -->
+        <div class="flex items-center justify-between pt-gutter-xs border-t border-dark-outline-variant/40">
+          <span class="font-body text-body-md text-dark-on-surface-variant" data-design-text-token="body-md">Adjust colour in Dark mode</span>
+          <button id="adjustDarkModeToggle" type="button" role="switch" aria-checked="false" aria-label="Adjust colour in Dark mode" class="w-11 h-6 rounded-full bg-dark-surface-container-highest p-0.5 flex items-center transition-colors duration-state-change">
+            <span class="w-5 h-5 rounded-full bg-dark-primary transition-transform duration-state-change"></span>
+          </button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      const modeStylusBtn = document.getElementById('modeStylusBtn');
+      const modeTypingBtn = document.getElementById('modeTypingBtn');
+      const stylusToolbar = document.getElementById('stylusToolbar');
+      const typingToolbar = document.getElementById('typingToolbar');
+      const stylusToTypingBtn = document.getElementById('stylusToTypingBtn');
+      const typingToStylusBtn = document.getElementById('typingToStylusBtn');
+      const typingLayer = document.getElementById('typingLayer');
+      const canvas = document.getElementById('inkCanvas');
+      const ctx = canvas.getContext('2d');
+
+      let mode = 'stylus';
+      let currentColor = '#FFFFFF';
+      let currentTool = 'pen';
+      let currentWidth = 4;
+      let isDrawing = false;
+      let strokes = [];
+      let redoStack = [];
+      let activeStroke = null;
+
+      function resizeCanvas() {
+        const rect = canvas.parentElement.getBoundingClientRect();
+        canvas.width = rect.width;
+        canvas.height = rect.height;
+        redraw();
+      }
+
+      function redraw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        for (const s of strokes) {
+          if (s.points.length < 2) continue;
+          ctx.save();
+          ctx.beginPath();
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.strokeStyle = s.color;
+          ctx.globalAlpha = s.tool === 'highlighter' ? 0.35 : 1;
+          ctx.lineWidth = s.tool === 'highlighter' ? s.width * 3 : s.width;
+          ctx.moveTo(s.points[0].x, s.points[0].y);
+          for (let i = 1; i < s.points.length; i++) {
+            ctx.lineTo(s.points[i].x, s.points[i].y);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Seed one subtle example stylus annotation so the canvas feels alive on load
+      function seedInitialAnnotation() {
+        const w = canvas.width;
+        const h = canvas.height;
+        strokes.push({
+          color: '#8EA8FF',
+          tool: 'pen',
+          width: 3,
+          points: [
+            { x: w * 0.62, y: h * 0.56 },
+            { x: w * 0.70, y: h * 0.52 },
+            { x: w * 0.80, y: h * 0.55 },
+            { x: w * 0.84, y: h * 0.63 },
+            { x: w * 0.74, y: h * 0.67 },
+            { x: w * 0.63, y: h * 0.63 },
+            { x: w * 0.62, y: h * 0.56 }
+          ]
+        });
+        redraw();
+      }
+
+      function setMode(nextMode) {
+        mode = nextMode;
+        const isStylus = mode === 'stylus';
+        stylusToolbar.hidden = !isStylus;
+        typingToolbar.hidden = isStylus;
+        modeStylusBtn.setAttribute('aria-pressed', String(isStylus));
+        modeTypingBtn.setAttribute('aria-pressed', String(!isStylus));
+
+        modeStylusBtn.classList.toggle('bg-dark-surface-container-highest', isStylus);
+        modeStylusBtn.classList.toggle('text-dark-primary', isStylus);
+        modeStylusBtn.classList.toggle('text-dark-on-surface-variant', !isStylus);
+
+        modeTypingBtn.classList.toggle('bg-dark-surface-container-highest', !isStylus);
+        modeTypingBtn.classList.toggle('text-dark-primary', !isStylus);
+        modeTypingBtn.classList.toggle('text-dark-on-surface-variant', isStylus);
+
+        typingLayer.setAttribute('contenteditable', String(!isStylus));
+        canvas.classList.toggle('pointer-events-none', !isStylus);
+        if (!isStylus) typingLayer.focus();
+      }
+
+      modeStylusBtn.addEventListener('click', () => setMode('stylus'));
+      modeTypingBtn.addEventListener('click', () => setMode('typing'));
+      stylusToTypingBtn.addEventListener('click', () => setMode('typing'));
+      typingToStylusBtn.addEventListener('click', () => setMode('stylus'));
+
+      document.querySelectorAll('.swatch-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentColor = btn.dataset.color;
+          document.querySelectorAll('.swatch-btn').forEach(b => b.classList.remove('ring-2', 'ring-dark-primary', 'ring-offset-2', 'ring-offset-dark-surface-container'));
+          btn.classList.add('ring-2', 'ring-dark-primary', 'ring-offset-2', 'ring-offset-dark-surface-container');
+        });
+      });
+
+      document.querySelectorAll('.tool-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentTool = btn.dataset.tool;
+          document.querySelectorAll('.tool-btn').forEach(b => b.classList.remove('bg-dark-surface-container-highest'));
+          btn.classList.add('bg-dark-surface-container-highest');
+        });
+      });
+
+      document.querySelectorAll('.width-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          currentWidth = Number(btn.dataset.width);
+          document.querySelectorAll('.width-btn').forEach(b => b.classList.remove('bg-dark-surface-container-highest'));
+          btn.classList.add('bg-dark-surface-container-highest');
+        });
+      });
+
+      canvas.addEventListener('pointerdown', (e) => {
+        if (mode !== 'stylus') return;
+        isDrawing = true;
+        redoStack = [];
+        const rect = canvas.getBoundingClientRect();
+        activeStroke = {
+          color: currentColor,
+          tool: currentTool,
+          width: currentWidth,
+          points: [{ x: e.clientX - rect.left, y: e.clientY - rect.top }]
+        };
+        strokes.push(activeStroke);
+      });
+
+      canvas.addEventListener('pointermove', (e) => {
+        if (!isDrawing || !activeStroke) return;
+        const rect = canvas.getBoundingClientRect();
+        activeStroke.points.push({ x: e.clientX - rect.left, y: e.clientY - rect.top });
+        redraw();
+      });
+
+      window.addEventListener('pointerup', () => {
+        isDrawing = false;
+        activeStroke = null;
+      });
+
+      document.getElementById('undoCanvasBtn').addEventListener('click', () => {
+        if (strokes.length > 0) {
+          redoStack.push(strokes.pop());
+          redraw();
+        }
+      });
+
+      document.getElementById('redoCanvasBtn').addEventListener('click', () => {
+        if (redoStack.length > 0) {
+          strokes.push(redoStack.pop());
+          redraw();
+        }
+      });
+
+      const headingLabel = document.getElementById('headingLabel');
+      const headings = ['Heading 01', 'Heading 02', 'Heading 03', 'Body'];
+      let hIdx = 2;
+      document.getElementById('headingCycleBtn').addEventListener('click', () => {
+        hIdx = (hIdx + 1) % headings.length;
+        headingLabel.textContent = headings[hIdx];
+      });
+
+      const fontSizeVal = document.getElementById('fontSizeVal');
+      const sizes = [13, 15, 18, 22];
+      let sIdx = 1;
+      document.getElementById('fontSizeStepBtn').addEventListener('click', () => {
+        sIdx = (sIdx + 1) % sizes.length;
+        fontSizeVal.textContent = String(sizes[sIdx]);
+      });
+
+      // 1. 3-Dot Menu Popover & Attachment Menu Popover
+      const moreMenuBtn = document.getElementById('moreMenuBtn');
+      const moreMenuPopover = document.getElementById('moreMenuPopover');
+      const attachMenuBtn = document.getElementById('attachMenuBtn');
+      const attachMenuPopover = document.getElementById('attachMenuPopover');
+      moreMenuBtn.addEventListener('click', () => {
+        attachMenuPopover.hidden = true;
+        moreMenuPopover.hidden = !moreMenuPopover.hidden;
+      });
+      attachMenuBtn.addEventListener('click', () => {
+        moreMenuPopover.hidden = true;
+        attachMenuPopover.hidden = !attachMenuPopover.hidden;
+      });
+      document.querySelectorAll('.attach-item-btn').forEach(b => {
+        b.addEventListener('click', () => { attachMenuPopover.hidden = true; });
+      });
+
+      // 2. Page Sorter Drawer
+      const pageSorterBtn = document.getElementById('pageSorterBtn');
+      const pageSorterDrawer = document.getElementById('pageSorterDrawer');
+      const closePageSorterBtn = document.getElementById('closePageSorterBtn');
+      const pageThumbsGrid = document.getElementById('pageThumbsGrid');
+      const pageCounterText = document.getElementById('pageCounterText');
+      const pageItemMenu = document.getElementById('pageItemMenu');
+      let pages = [1, 2, 3, 4];
+      let activePage = 1;
+
+      function renderPageThumbs() {
+        pageCounterText.textContent = `${activePage}/${pages.length}`;
+        pageThumbsGrid.innerHTML = pages.map(p => `
+          <div class="flex flex-col items-center gap-gutter-xs">
+            <div data-page="${p}" class="page-thumb relative w-full h-24 rounded-sm bg-dark-surface-container-lowest border-2 ${p === activePage ? 'border-ink-blue' : 'border-dark-outline-variant/60'} cursor-pointer overflow-hidden flex items-center justify-center">
+              <i data-lucide="bookmark"  aria-hidden="true" class="w-4 h-4 text-dark-on-surface-variant absolute top-1 right-1"></i>
+              <span class="font-mono text-mono-sm text-dark-on-surface-variant" data-design-text-token="mono-sm">Page ${p}</span>
+              <button type="button" data-pagemenu="${p}" aria-label="Page ${p} options" class="page-more-btn absolute bottom-1 right-1 w-6 h-6 rounded-full bg-dark-surface-container/80 flex items-center justify-center text-dark-primary">
+                <i data-lucide="more-vertical"  aria-hidden="true" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+            <span class="font-mono text-mono-sm tabular-nums text-dark-on-surface-variant" data-design-text-token="mono-sm">${p}</span>
+          </div>
+        `).join('') + `
+          <button id="addPageTileBtn" type="button" aria-label="Add page" class="w-full h-24 rounded-sm bg-dark-surface-container-lowest border border-dark-outline-variant/60 flex items-center justify-center text-dark-on-surface-variant hover:text-dark-primary hover:border-dark-primary">
+            <i data-lucide="plus"  aria-hidden="true" class="w-6 h-6"></i>
+          </button>
+        `;
+        if (window.lucide) lucide.createIcons();
+
+        pageThumbsGrid.querySelectorAll('.page-thumb').forEach(el => {
+          el.addEventListener('click', (e) => {
+            if (e.target.closest('.page-more-btn')) return;
+            activePage = Number(el.dataset.page);
+            renderPageThumbs();
+          });
+        });
+
+        pageThumbsGrid.querySelectorAll('.page-more-btn').forEach(btn => {
+          btn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            pageItemMenu.hidden = !pageItemMenu.hidden;
+          });
+        });
+
+        document.getElementById('addPageTileBtn').addEventListener('click', () => {
+          pages.push(pages.length + 1);
+          activePage = pages.length;
+          renderPageThumbs();
+        });
+      }
+
+      pageSorterBtn.addEventListener('click', () => {
+        pageSorterDrawer.hidden = !pageSorterDrawer.hidden;
+        if (!pageSorterDrawer.hidden) renderPageThumbs();
+      });
+      closePageSorterBtn.addEventListener('click', () => {
+        pageSorterDrawer.hidden = true;
+        pageItemMenu.hidden = true;
+      });
+      document.querySelectorAll('.page-act-btn').forEach(b => {
+        b.addEventListener('click', () => { pageItemMenu.hidden = true; });
+      });
+
+      // 3. Colour Switch Popover
+      const colorWheelBtn = document.getElementById('colorWheelBtn');
+      const colourSwitchPopover = document.getElementById('colourSwitchPopover');
+      const colourGrid = document.getElementById('colourGrid');
+      const colourPreviewChip = document.getElementById('colourPreviewChip');
+      const hexReadout = document.getElementById('hexReadout');
+      const rReadout = document.getElementById('rReadout');
+      const gReadout = document.getElementById('gReadout');
+      const bReadout = document.getElementById('bReadout');
+      let pendingHex = '#FFFA99';
+
+      const SWATCH_COLORS = [
+        '#FFFFFF', '#FFE6E6', '#FFF0CC', '#FFFA99', '#E6FFD9', '#D9FFF5', '#D9EEFF', '#E6DCFF', '#FAD9FF', '#FFD9EC',
+        '#D4D4D4', '#FF9999', '#FFD166', '#FFEE55', '#99FF66', '#66FFD9', '#66C2FF', '#9980FF', '#EA80FF', '#FF80BF',
+        '#808080', '#FF3333', '#FF9900', '#FFD500', '#33CC33', '#00CC99', '#0088FF', '#5533FF', '#CC00FF', '#FF0080',
+        '#404040', '#990000', '#994D00', '#806B00', '#196619', '#00664D', '#004480', '#2B1980', '#660080', '#800040'
+      ];
+      colourGrid.innerHTML = SWATCH_COLORS.map(hex => `<button type="button" data-hex="${hex}" class="h-6 w-full hover:scale-110 transition-transform" style="background-color: ${hex};" aria-label="Color ${hex}"></button>`).join('');
+
+      function selectPreviewHex(hex) {
+        pendingHex = hex;
+        colourPreviewChip.style.backgroundColor = hex;
+        hexReadout.textContent = hex;
+        const n = parseInt(hex.slice(1), 16);
+        rReadout.textContent = String((n >> 16) & 255);
+        gReadout.textContent = String((n >> 8) & 255);
+        bReadout.textContent = String(n & 255);
+      }
+
+      colourGrid.querySelectorAll('button').forEach(b => b.addEventListener('click', () => selectPreviewHex(b.dataset.hex)));
+      document.querySelectorAll('.quick-pick-btn').forEach(b => b.addEventListener('click', () => selectPreviewHex(b.dataset.pick)));
+
+      colorWheelBtn.addEventListener('click', () => {
+        colourSwitchPopover.hidden = !colourSwitchPopover.hidden;
+      });
+      document.getElementById('cancelColourBtn').addEventListener('click', () => { colourSwitchPopover.hidden = true; });
+      document.getElementById('doneColourBtn').addEventListener('click', () => {
+        currentColor = pendingHex;
+        colourSwitchPopover.hidden = true;
+      });
+
+      // 4. Pen Menu Popover
+      const penMenuTrigger = document.getElementById('penMenuTrigger');
+      const penMenuPopover = document.getElementById('penMenuPopover');
+      const penSizeVal = document.getElementById('penSizeVal');
+      const straightenToggle = document.getElementById('straightenToggle');
+      let penSize = 7;
+
+      penMenuTrigger.addEventListener('click', () => {
+        penMenuPopover.hidden = !penMenuPopover.hidden;
+      });
+      document.getElementById('closePenMenuBtn').addEventListener('click', () => { penMenuPopover.hidden = true; });
+      document.getElementById('penSizeMinus').addEventListener('click', () => {
+        penSize = Math.max(1, penSize - 1);
+        penSizeVal.textContent = String(penSize);
+        currentWidth = penSize;
+      });
+      document.getElementById('penSizePlus').addEventListener('click', () => {
+        penSize = Math.min(12, penSize + 1);
+        penSizeVal.textContent = String(penSize);
+        currentWidth = penSize;
+      });
+      straightenToggle.addEventListener('click', () => {
+        const next = straightenToggle.getAttribute('aria-checked') !== 'true';
+        straightenToggle.setAttribute('aria-checked', String(next));
+        straightenToggle.classList.toggle('bg-dark-secondary-container', next);
+        straightenToggle.firstElementChild.classList.toggle('translate-x-5', next);
+      });
+      document.querySelectorAll('.pen-col-btn').forEach(b => {
+        b.addEventListener('click', () => { currentColor = b.dataset.pencol; });
+      });
+
+      // 6. Note Style Modal
+      const editorSheet = document.getElementById('editorSheet');
+      const noteStyleModal = document.getElementById('noteStyleModal');
+      const openNoteStyleBtn = document.getElementById('openNoteStyleBtn');
+      const closeNoteStyleBtn = document.getElementById('closeNoteStyleBtn');
+      const styleTabCoverBtn = document.getElementById('styleTabCoverBtn');
+      const styleTabPageBtn = document.getElementById('styleTabPageBtn');
+      const styleCoverCard = document.getElementById('styleCoverCard');
+      const stylePageCard = document.getElementById('stylePageCard');
+      const noteStylePagePanel = document.getElementById('noteStylePagePanel');
+      const noteStyleCoverPanel = document.getElementById('noteStyleCoverPanel');
+      const coverEmptyState = document.getElementById('coverEmptyState');
+      const coverSelectedPreview = document.getElementById('coverSelectedPreview');
+      const styleTabCoverLabel = document.getElementById('styleTabCoverLabel');
+      const applyNoteStyleBtn = document.getElementById('applyNoteStyleBtn');
+      let selectedTemplate = 'blank';
+
+      function setNoteStyleTab(tab) {
+        const isCover = tab === 'cover';
+        noteStyleCoverPanel.hidden = !isCover;
+        noteStylePagePanel.hidden = isCover;
+        styleTabCoverBtn.setAttribute('aria-pressed', String(isCover));
+        styleTabPageBtn.setAttribute('aria-pressed', String(!isCover));
+        styleCoverCard.classList.toggle('border-dark-primary/30', isCover);
+        styleCoverCard.classList.toggle('bg-dark-surface-container-highest', isCover);
+        stylePageCard.classList.toggle('border-dark-primary/30', !isCover);
+        stylePageCard.classList.toggle('bg-dark-surface-container-highest', !isCover);
+        if (isCover) {
+          coverEmptyState.hidden = true;
+          coverSelectedPreview.hidden = false;
+          styleTabCoverLabel.textContent = 'Cover';
+        }
+      }
+
+      openNoteStyleBtn.addEventListener('click', () => {
+        moreMenuPopover.hidden = true;
+        noteStyleModal.hidden = false;
+      });
+      closeNoteStyleBtn.addEventListener('click', () => { noteStyleModal.hidden = true; });
+      noteStyleModal.addEventListener('click', (e) => {
+        if (e.target === noteStyleModal) noteStyleModal.hidden = true;
+      });
+      styleTabCoverBtn.addEventListener('click', () => setNoteStyleTab('cover'));
+      styleTabPageBtn.addEventListener('click', () => setNoteStyleTab('page'));
+
+      document.querySelectorAll('.page-cat-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.page-cat-btn').forEach(b => {
+            b.classList.remove('bg-dark-surface-container-highest', 'text-dark-primary');
+            b.classList.add('text-dark-on-surface-variant');
+          });
+          btn.classList.add('bg-dark-surface-container-highest', 'text-dark-primary');
+          btn.classList.remove('text-dark-on-surface-variant');
+        });
+      });
+
+      document.querySelectorAll('.page-tpl-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          selectedTemplate = btn.dataset.template;
+          document.querySelectorAll('.page-tpl-btn .tpl-frame').forEach(f => {
+            f.classList.remove('border-2', 'border-ink-blue');
+            f.classList.add('border', 'border-dark-outline-variant/60');
+          });
+          const frame = btn.querySelector('.tpl-frame');
+          frame.classList.remove('border', 'border-dark-outline-variant/60');
+          frame.classList.add('border-2', 'border-ink-blue');
+        });
+      });
+
+      document.querySelectorAll('.cover-cat-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.cover-cat-btn').forEach(b => {
+            b.classList.remove('bg-dark-surface-container-highest', 'text-dark-primary');
+            b.classList.add('text-dark-on-surface-variant');
+          });
+          btn.classList.add('bg-dark-surface-container-highest', 'text-dark-primary');
+          btn.classList.remove('text-dark-on-surface-variant');
+        });
+      });
+
+      document.querySelectorAll('.cover-pal-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.cover-pal-btn').forEach(b => b.classList.remove('ring-2', 'ring-dark-primary', 'ring-offset-2', 'ring-offset-dark-surface-container-low'));
+          btn.classList.add('ring-2', 'ring-dark-primary', 'ring-offset-2', 'ring-offset-dark-surface-container-low');
+        });
+      });
+
+      document.querySelectorAll('.cover-style-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.cover-style-btn').forEach(b => b.classList.remove('border-2', 'border-dark-primary'));
+          btn.classList.add('border-2', 'border-dark-primary');
+        });
+      });
+
+      document.querySelectorAll('.sticker-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.sticker-btn').forEach(b => b.classList.remove('bg-dark-surface-container-highest'));
+          btn.classList.add('bg-dark-surface-container-highest');
+        });
+      });
+
+      applyNoteStyleBtn.addEventListener('click', () => {
+        if (selectedTemplate === 'lined' || selectedTemplate === 'lined-narrow' || selectedTemplate === 'lined-wide') {
+          const gap = selectedTemplate === 'lined-narrow' ? '22px' : selectedTemplate === 'lined-wide' ? '40px' : '30px';
+          editorSheet.style.backgroundImage = `repeating-linear-gradient(to bottom, transparent 0, transparent calc(${gap} - 1px), rgba(142, 145, 147, 0.16) ${gap})`;
+        } else if (selectedTemplate === 'grid' || selectedTemplate === 'grid-narrow') {
+          const size = selectedTemplate === 'grid-narrow' ? '20px' : '32px';
+          editorSheet.style.backgroundImage = `linear-gradient(to right, rgba(142, 145, 147, 0.14) 1px, transparent 1px), linear-gradient(to bottom, rgba(142, 145, 147, 0.14) 1px, transparent 1px)`;
+          editorSheet.style.backgroundSize = `${size} ${size}`;
+        } else {
+          editorSheet.style.backgroundImage = '';
+          editorSheet.style.backgroundSize = '';
+        }
+        noteStyleModal.hidden = true;
+      });
+
+      // 7. Page Settings Modal
+      const pageSettingsModal = document.getElementById('pageSettingsModal');
+      const openPageSettingsBtn = document.getElementById('openPageSettingsBtn');
+      const closePageSettingsBtn = document.getElementById('closePageSettingsBtn');
+      const adjustDarkModeToggle = document.getElementById('adjustDarkModeToggle');
+
+      openPageSettingsBtn.addEventListener('click', () => {
+        moreMenuPopover.hidden = true;
+        pageSettingsModal.hidden = false;
+      });
+      closePageSettingsBtn.addEventListener('click', () => { pageSettingsModal.hidden = true; });
+      pageSettingsModal.addEventListener('click', (e) => {
+        if (e.target === pageSettingsModal) pageSettingsModal.hidden = true;
+      });
+
+      document.querySelectorAll('.scroll-dir-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.scroll-dir-btn').forEach(b => {
+            b.setAttribute('aria-checked', 'false');
+            const r = b.querySelector('.scroll-radio');
+            const i = b.querySelector('.scroll-icon');
+            const nextR = document.createElement('i');
+            nextR.setAttribute('data-lucide', 'circle');
+            nextR.setAttribute('aria-hidden', 'true');
+            nextR.className = 'scroll-radio w-5 h-5 text-dark-on-surface-variant';
+            r.replaceWith(nextR);
+            i.classList.remove('text-ink-blue');
+            i.classList.add('text-dark-on-surface-variant');
+          });
+          btn.setAttribute('aria-checked', 'true');
+          const radio = btn.querySelector('.scroll-radio');
+          const icon = btn.querySelector('.scroll-icon');
+          const activeR = document.createElement('i');
+          activeR.setAttribute('data-lucide', 'circle-dot');
+          activeR.setAttribute('aria-hidden', 'true');
+          activeR.className = 'scroll-radio w-5 h-5 text-ink-blue';
+          radio.replaceWith(activeR);
+          icon.classList.add('text-ink-blue');
+          icon.classList.remove('text-dark-on-surface-variant');
+          if (window.lucide) lucide.createIcons();
+        });
+      });
+
+      document.querySelectorAll('.page-bg-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          document.querySelectorAll('.page-bg-btn').forEach(b => {
+            b.classList.remove('ring-2', 'ring-inset', 'ring-dark-primary');
+            const existing = b.querySelector('.swatch-check');
+            if (existing) existing.remove();
+          });
+          btn.classList.add('ring-2', 'ring-inset', 'ring-dark-primary');
+          const check = document.createElement('i');
+          check.setAttribute('data-lucide', 'check');
+          check.className = 'swatch-check w-5 h-5 ' + (btn.dataset.bg === 'dark-ink' || btn.dataset.bg === 'transparent' ? 'text-dark-primary' : 'text-light-on-surface');
+          check.setAttribute('aria-hidden', 'true');
+          btn.appendChild(check);
+          if (window.lucide) lucide.createIcons();
+        });
+      });
+
+      adjustDarkModeToggle.addEventListener('click', () => {
+        const next = adjustDarkModeToggle.getAttribute('aria-checked') !== 'true';
+        adjustDarkModeToggle.setAttribute('aria-checked', String(next));
+        adjustDarkModeToggle.classList.toggle('bg-dark-secondary-container', next);
+        adjustDarkModeToggle.firstElementChild.classList.toggle('translate-x-5', next);
+      });
+
+      window.addEventListener('resize', resizeCanvas);
+      resizeCanvas();
+      seedInitialAnnotation();
+      if (window.lucide) lucide.createIcons();
+    })();
+  </script>
+
+
+</body></html>

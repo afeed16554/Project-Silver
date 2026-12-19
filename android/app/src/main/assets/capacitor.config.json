@@ -1,0 +1,26 @@
+{
+	"appId": "com.noteandstylus.app",
+	"appName": "Note & Stylus",
+	"webDir": "dist",
+	"backgroundColor": "#131313",
+	"android": {
+		"backgroundColor": "#131313",
+		"allowMixedContent": false,
+		"captureInput": true,
+		"webContentsDebuggingEnabled": false
+	},
+	"plugins": {
+		"SplashScreen": {
+			"launchAutoHide": false,
+			"backgroundColor": "#131313",
+			"showSpinner": false,
+			"splashFullScreen": false,
+			"splashImmersive": false
+		},
+		"StatusBar": {
+			"style": "DARK",
+			"backgroundColor": "#131313",
+			"overlaysWebView": false
+		}
+	}
+}

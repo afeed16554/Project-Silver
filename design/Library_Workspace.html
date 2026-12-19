@@ -1,0 +1,635 @@
+<!DOCTYPE html><html lang="en" class="dark"><head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Library Workspace — Note &amp; Stylus</title>
+  <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+  <script id="tailwind-config" data-stitch-original-src="6599ad9207592c34===../../tailwind.config.js">/** @type {import('tailwindcss').Config} */
+globalThis.tailwind = globalThis.tailwind || {};
+globalThis.tailwind.config = {
+  darkMode: 'class',
+  theme: {
+    extend: {
+      colors: {
+        'ink-blue': '#8EA8FF',
+        'ink-yellow': '#F7E28C',
+        'ink-orange': '#F97316',
+        'ink-red': '#EF4444',
+        'light-primary': '#5D5E60',
+        'light-on-primary': '#FFFFFF',
+        'light-primary-container': '#E2E2E3',
+        'light-on-primary-container': '#636465',
+        'light-secondary': '#3F5AAB',
+        'light-on-secondary': '#FFFFFF',
+        'light-secondary-container': '#8EA8FF',
+        'light-on-secondary-container': '#1A398A',
+        'light-tertiary': '#6D5E15',
+        'light-on-tertiary': '#FFFFFF',
+        'light-tertiary-container': '#F7E28C',
+        'light-on-tertiary-container': '#73641B',
+        'light-error': '#BA1A1A',
+        'light-on-error': '#FFFFFF',
+        'light-error-container': '#FFDAD6',
+        'light-on-error-container': '#93000A',
+        'light-background': '#FCF9F8',
+        'light-on-background': '#1C1B1B',
+        'light-surface': '#FCF9F8',
+        'light-surface-dim': '#DCD9D9',
+        'light-surface-bright': '#FCF9F8',
+        'light-surface-container-lowest': '#FFFFFF',
+        'light-surface-container-low': '#F6F3F2',
+        'light-surface-container': '#F0EDED',
+        'light-surface-container-high': '#EAE7E7',
+        'light-surface-container-highest': '#E5E2E1',
+        'light-on-surface': '#1C1B1B',
+        'light-surface-variant': '#E0E3E5',
+        'light-on-surface-variant': '#444749',
+        'light-outline': '#747779',
+        'light-outline-variant': '#C4C7C9',
+        'light-inverse-surface': '#313030',
+        'light-inverse-on-surface': '#F3F0EF',
+        'light-inverse-primary': '#C6C6C7',
+        'dark-primary': '#FFFFFF',
+        'dark-on-primary': '#2F3132',
+        'dark-primary-container': '#E2E2E3',
+        'dark-on-primary-container': '#636465',
+        'dark-secondary': '#B5C4FF',
+        'dark-on-secondary': '#00297A',
+        'dark-secondary-container': '#244192',
+        'dark-on-secondary-container': '#9CB2FF',
+        'dark-tertiary': '#FFFFFF',
+        'dark-on-tertiary': '#393000',
+        'dark-tertiary-container': '#F7E28C',
+        'dark-on-tertiary-container': '#73641B',
+        'dark-error': '#FFB4AB',
+        'dark-on-error': '#690005',
+        'dark-error-container': '#93000A',
+        'dark-on-error-container': '#FFDAD6',
+        'dark-background': '#131313',
+        'dark-on-background': '#E5E2E1',
+        'dark-surface': '#131313',
+        'dark-surface-dim': '#131313',
+        'dark-surface-bright': '#393939',
+        'dark-surface-container-lowest': '#0E0E0E',
+        'dark-surface-container-low': '#1C1B1B',
+        'dark-surface-container': '#20201F',
+        'dark-surface-container-high': '#2A2A2A',
+        'dark-surface-container-highest': '#353535',
+        'dark-on-surface': '#E5E2E1',
+        'dark-surface-variant': '#444749',
+        'dark-on-surface-variant': '#C4C7C9',
+        'dark-outline': '#8E9193',
+        'dark-outline-variant': '#444749',
+        'dark-inverse-surface': '#E5E2E1',
+        'dark-inverse-on-surface': '#313030',
+        'dark-inverse-primary': '#5D5E60',
+      },
+      borderRadius: {
+        'sm': '10px',
+        'DEFAULT': '16px',
+        'md': '20px',
+        'lg': '28px',
+        'xl': '36px',
+        'full': '9999px',
+      },
+      spacing: {
+        'gutter-xs': '4px',
+        'gutter-sm': '8px',
+        'gutter-md': '16px',
+        'gutter-lg': '24px',
+        'gutter-xl': '32px',
+        'section': '48px',
+        'page-margin': '24px',
+      },
+      fontFamily: {
+        'display': ['"Mulish"', 'sans-serif'],
+        'headline': ['"Mulish"', 'sans-serif'],
+        'title': ['"Mulish"', 'sans-serif'],
+        'body': ['"Geist"', 'sans-serif'],
+        'label': ['"Geist"', 'sans-serif'],
+        'mono': ['"Geist Mono"', 'monospace'],
+      },
+      fontSize: {
+        'display-lg': ['36px', { lineHeight: '44px', letterSpacing: '-0.5px', fontWeight: '700' }],
+        'display-lg-mobile': ['28px', { lineHeight: '36px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-lg': ['24px', { lineHeight: '32px', letterSpacing: '-0.25px', fontWeight: '700' }],
+        'headline-md': ['20px', { lineHeight: '28px', letterSpacing: '0px', fontWeight: '600' }],
+        'title-md': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '600' }],
+        'body-lg': ['16px', { lineHeight: '24px', letterSpacing: '0px', fontWeight: '400' }],
+        'body-md': ['14px', { lineHeight: '20px', letterSpacing: '0px', fontWeight: '400' }],
+        'label-lg': ['14px', { lineHeight: '20px', letterSpacing: '0.1px', fontWeight: '600' }],
+        'label-md': ['12px', { lineHeight: '16px', letterSpacing: '0.2px', fontWeight: '500' }],
+        'mono-sm': ['13px', { lineHeight: '18px', letterSpacing: '0px', fontWeight: '500' }],
+      },
+      transitionDuration: {
+        'state-change': '100ms',
+        'surface-enter': '220ms',
+        'surface-exit': '150ms',
+      },
+      transitionDelay: {
+        'state-change': '0ms',
+        'surface-enter': '0ms',
+        'surface-exit': '0ms',
+      },
+      transitionTimingFunction: {
+        'state-change': 'ease-out',
+        'surface-enter': 'cubic-bezier(0.2, 0, 0, 1)',
+        'surface-exit': 'cubic-bezier(0.3, 0, 1, 1)',
+      },
+    },
+  },
+};
+if (typeof module !== 'undefined') module.exports = globalThis.tailwind.config;
+</script>
+  <link href="https://fonts.googleapis.com/css2?family=Geist+Mono:wght@400;500;600&amp;family=Geist:wght@400;500;600;700&amp;family=Mulish:wght@500;600;700&amp;display=swap" rel="stylesheet">
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body class="bg-dark-surface text-dark-on-surface font-body antialiased selection:bg-dark-secondary-container selection:text-dark-on-secondary-container">
+  <div class="min-h-screen w-full bg-gradient-to-br from-dark-surface-container-lowest via-dark-surface to-dark-surface-container-low p-gutter-lg flex gap-gutter-lg relative overflow-hidden">
+    <!-- Ambient Gaussian Light Fields for Frosted Glass Refraction -->
+    <div class="pointer-events-none fixed inset-0 z-0 overflow-hidden" aria-hidden="true">
+      <div class="absolute -top-24 -left-24 w-96 h-96 rounded-full bg-dark-secondary-container/30 blur-3xl"></div>
+      <div class="absolute bottom-12 right-12 w-96 h-96 rounded-full bg-dark-secondary/10 blur-3xl"></div>
+    </div>
+
+    <!-- Floating Left Sidebar (Collapsed / Expanded toggleable, One UI 10 Frosted Gaussian Blur) -->
+    <aside id="sidebar" aria-label="Workspace navigation" class="relative z-10 w-16 shrink-0 rounded-xl bg-dark-surface-container/60 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 p-gutter-sm flex flex-col justify-between transition-opacity duration-surface-enter ease-surface-enter">
+      <div class="flex flex-col gap-gutter-sm">
+        <!-- Top Row: Hamburger + Settings (visible when expanded) -->
+        <div class="flex items-center justify-between px-gutter-xs py-gutter-xs">
+          <button id="toggleSidebarBtn" type="button" aria-label="Toggle sidebar" aria-expanded="false" class="w-10 h-10 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary">
+            <i data-lucide="menu" aria-hidden="true" class="w-5 h-5"></i>
+          </button>
+          <button id="settingsBtn" type="button" aria-label="Workspace settings" hidden class="w-9 h-9 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change">
+            <i data-lucide="settings" aria-hidden="true" class="w-5 h-5"></i>
+          </button>
+        </div>
+
+        <!-- Primary Navigation Items -->
+        <nav aria-label="Library categories">
+          <ul data-component-id="list-interactive" data-component-type="list" data-component-variant="interactive" class="flex flex-col gap-gutter-xs">
+            <li>
+              <button type="button" data-category="all" class="nav-cat-btn sidebar-nav-btn w-10 h-10 mx-auto rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-high transition-colors duration-state-change">
+                <span class="flex items-center gap-gutter-md min-w-0">
+                  <i data-lucide="library" aria-hidden="true" class="w-5 h-5 shrink-0 sidebar-icon"></i>
+                  <span class="sidebar-label font-label text-label-lg whitespace-nowrap" hidden data-design-text-token="label-lg">All Note &amp; Document</span>
+                </span>
+                <span class="sidebar-count font-mono text-mono-sm tabular-nums text-dark-on-surface-variant" hidden data-design-text-token="mono-sm">10</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" data-category="document" aria-current="page" class="nav-cat-btn sidebar-nav-btn w-10 h-10 mx-auto rounded-full flex items-center justify-center bg-dark-surface-container-highest text-dark-primary transition-colors duration-state-change">
+                <span class="flex items-center gap-gutter-md min-w-0">
+                  <i data-lucide="file-text" aria-hidden="true" class="w-5 h-5 shrink-0 sidebar-icon"></i>
+                  <span class="sidebar-label font-label text-label-lg whitespace-nowrap" hidden data-design-text-token="label-lg">Document</span>
+                </span>
+                <span class="sidebar-count font-mono text-mono-sm tabular-nums text-dark-primary" hidden data-design-text-token="mono-sm">3</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" data-category="notes" class="nav-cat-btn sidebar-nav-btn w-10 h-10 mx-auto rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-high transition-colors duration-state-change">
+                <span class="flex items-center gap-gutter-md min-w-0">
+                  <i data-lucide="notebook-pen" aria-hidden="true" class="w-5 h-5 shrink-0 sidebar-icon"></i>
+                  <span class="sidebar-label font-label text-label-lg whitespace-nowrap" hidden data-design-text-token="label-lg">Notes</span>
+                </span>
+                <span class="sidebar-count font-mono text-mono-sm tabular-nums text-dark-on-surface-variant" hidden data-design-text-token="mono-sm">7</span>
+              </button>
+            </li>
+            <li>
+              <button type="button" id="foldersToggleBtn" class="sidebar-nav-btn w-10 h-10 mx-auto rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-high transition-colors duration-state-change">
+                <span class="flex items-center gap-gutter-md min-w-0">
+                  <i data-lucide="folder" aria-hidden="true" class="w-5 h-5 shrink-0 sidebar-icon"></i>
+                  <span class="sidebar-label font-label text-label-lg whitespace-nowrap" hidden data-design-text-token="label-lg">Folders</span>
+                </span>
+                <i data-lucide="chevron-down" id="foldersChevron" hidden aria-hidden="true" class="sidebar-count w-4 h-4 text-dark-on-surface-variant"></i>
+              </button>
+              <ul id="foldersSublist" hidden class="pl-10 pr-gutter-sm pt-gutter-xs flex flex-col gap-gutter-xs">
+                <li>
+                  <button type="button" class="w-full text-left px-gutter-sm py-gutter-xs rounded-sm text-dark-on-surface-variant hover:text-dark-primary hover:bg-dark-surface-container-high transition-colors duration-state-change">
+                    <span class="font-body text-body-md" data-design-text-token="body-md">Architecture</span>
+                  </button>
+                </li>
+                <li>
+                  <button type="button" class="w-full text-left px-gutter-sm py-gutter-xs rounded-sm text-dark-on-surface-variant hover:text-dark-primary hover:bg-dark-surface-container-high transition-colors duration-state-change">
+                    <span class="font-body text-body-md" data-design-text-token="body-md">Lecture Sketches</span>
+                  </button>
+                </li>
+              </ul>
+            </li>
+          </ul>
+        </nav>
+      </div>
+
+      <!-- Bottom Profile Avatar -->
+      <div class="px-gutter-xs py-gutter-xs flex items-center gap-gutter-md">
+        <button type="button" aria-label="Account profile" class="w-10 h-10 rounded-full flex items-center justify-center bg-dark-surface-container-high text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary">
+          <i data-lucide="user" aria-hidden="true" class="w-5 h-5"></i>
+        </button>
+        <div class="sidebar-label flex flex-col min-w-0" hidden>
+          <span class="font-label text-label-lg text-dark-primary truncate" data-design-text-token="label-lg">Fahmid H.</span>
+          <span class="font-label text-label-md text-dark-on-surface-variant truncate" data-design-text-token="label-md">Local Workspace</span>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Library Canvas -->
+    <main class="flex-1 min-w-0 flex flex-col gap-gutter-xl pt-gutter-xs pb-24">
+      <!-- Top Header -->
+      <header class="flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md">
+          <h1 id="pageTitle" data-component-id="typography-display" data-component-type="typography" data-component-variant="display" data-design-text-token="headline-lg" class="font-headline text-headline-lg text-dark-primary">Document</h1>
+          <span id="itemCountBadge" class="px-gutter-sm py-gutter-xs rounded-full bg-dark-surface-container/80 backdrop-blur-md text-dark-on-surface-variant font-mono text-mono-sm tabular-nums border border-dark-outline-variant/60" data-design-text-token="mono-sm">3</span>
+        </div>
+
+        <!-- Top-Right Pill Action Bar (+, Search, View Toggle, More) -->
+        <div class="flex items-center gap-gutter-xs px-gutter-sm py-gutter-xs rounded-full bg-dark-surface-container/80 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15">
+          <button id="quickAddBtn" data-component-id="button-icon" data-component-type="button" data-component-variant="icon" type="button" aria-label="Create new note" class="w-9 h-9 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change">
+            <i data-lucide="plus" aria-hidden="true" class="w-5 h-5"></i>
+          </button>
+          <button id="searchToggleBtn" type="button" aria-label="Search notes and documents" class="w-9 h-9 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change">
+            <i data-lucide="search" aria-hidden="true" class="w-5 h-5"></i>
+          </button>
+          <button id="viewModeToggleBtn" type="button" aria-label="Switch view mode" title="Toggle Live View / Detail Cards" class="w-9 h-9 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change">
+            <i data-lucide="rows-3" id="viewModeIcon" aria-hidden="true" class="w-5 h-5"></i>
+          </button>
+          <button type="button" aria-label="View options" class="w-9 h-9 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest transition-colors duration-state-change">
+            <i data-lucide="more-vertical" aria-hidden="true" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </header>
+
+      <!-- One UI 10 Fluid AI Context Stack -->
+      <section aria-label="Fluid AI suggested context" class="px-gutter-lg py-gutter-md rounded-lg bg-dark-surface-container/70 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 flex items-center justify-between gap-gutter-md">
+        <div class="flex items-center gap-gutter-md min-w-0">
+          <span class="w-10 h-10 rounded-full bg-dark-secondary-container text-dark-secondary flex items-center justify-center shrink-0">
+            <i data-lucide="sparkles" aria-hidden="true" class="w-5 h-5"></i>
+          </span>
+          <div class="flex flex-col min-w-0">
+            <span class="font-title text-title-md text-dark-primary truncate" data-design-text-token="title-md">Continue: Product Architecture Brief</span>
+            <span class="font-body text-body-md text-dark-on-surface-variant truncate" data-design-text-token="body-md">Stylus + Typing · Active 2h ago</span>
+          </div>
+        </div>
+        <button id="resumeFluidBtn" type="button" class="px-gutter-md py-gutter-xs rounded-full bg-dark-surface-container-highest text-dark-primary border border-dark-outline-variant/60 hover:bg-dark-surface-variant transition-colors duration-state-change shrink-0">
+          <span class="font-label text-label-md" data-design-text-token="label-md">Resume</span>
+        </button>
+      </section>
+
+      <!-- Collapsible Search Bar -->
+      <div id="searchBarRow" hidden class="max-w-md">
+        <label for="searchInput" class="sr-only">Filter notes and documents</label>
+        <div class="flex items-center gap-gutter-sm px-gutter-md py-gutter-sm rounded-full bg-dark-surface-container border border-dark-outline-variant">
+          <i data-lucide="search" aria-hidden="true" class="w-4 h-4 text-dark-on-surface-variant"></i>
+          <input id="searchInput" type="search" placeholder="Filter by title or mode..." class="w-full bg-transparent border-0 p-0 text-body-md text-dark-on-surface placeholder:text-dark-on-surface-variant focus:ring-0">
+        </div>
+      </div>
+
+      <!-- Live Preview Grid / Cards Container -->
+      <section aria-label="Notes and documents list">
+        <div id="cardsGrid" class="flex flex-col gap-gutter-xl">
+          <!-- Populated cleanly via script -->
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom-Right Floating Pill FAB: Start -->
+    <div class="fixed bottom-gutter-lg right-gutter-lg z-20">
+      <button id="startNoteBtn" data-component-id="button-with-icon" data-component-type="button" data-component-variant="with-icon" type="button" class="inline-flex items-center justify-center gap-gutter-sm px-gutter-lg py-gutter-md rounded-full bg-dark-surface-container-high/80 backdrop-blur-xl text-dark-primary border border-dark-outline-variant/60 hover:bg-dark-surface-container-highest active:scale-95 transition-colors duration-state-change ease-state-change focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary">
+        <i data-lucide="square-pen" aria-hidden="true" class="w-5 h-5"></i>
+        <span class="h-4 w-px bg-dark-outline-variant" aria-hidden="true"></span>
+        <span class="font-label text-label-lg" data-design-text-token="label-lg">Start</span>
+      </button>
+    </div>
+
+    <!-- Subtle Toast Feedback -->
+    <div id="toast" hidden role="status" class="fixed bottom-gutter-lg left-1/2 -translate-x-1/2 z-30 px-gutter-lg py-gutter-sm rounded-full bg-dark-surface-container-highest border border-dark-outline-variant text-dark-primary font-label text-label-md">
+      Opening editor...
+    </div>
+
+  </div>
+
+  <script>
+    (function () {
+      const ITEMS = [
+        { id: 'doc-1', type: 'document', group: 'today', preview: 'cover', title: 'Product Architecture Brief', mode: 'Typing + Stylus', updated: '12:41 pm', excerpt: 'Core data sync flow, canvas layering rules, and offline storage schema.' },
+        { id: 'doc-2', type: 'document', group: 'today', preview: 'doc', title: 'Q4 Design System Spec', mode: 'Typing', updated: '11:53 am', excerpt: 'Token hierarchy, dark-mode contrast targets, and floating toolbar ergonomics.' },
+        { id: 'doc-3', type: 'document', group: 'week', preview: 'table', title: 'Release Checklist v1.2', mode: 'Typing', updated: 'Dec 12', excerpt: 'Stylus palm-rejection QA, export fidelity, and keyboard shortcut matrix.' },
+        { id: 'note-1', type: 'notes', group: 'today', preview: 'sketch', title: 'Toolbar Ergonomics Sketch', mode: 'Stylus', updated: '11:14 am', excerpt: 'Freehand exploration of single-row floating pill controls for tablet landscape.' },
+        { id: 'note-2', type: 'notes', group: 'today', preview: 'doc', title: 'Weekly Sync — Dec 16', mode: 'Typing + Stylus', updated: '10:08 am', excerpt: 'Action items on ink smoothing and quick mode-switch gestures.' },
+        { id: 'note-3', type: 'notes', group: 'week', preview: 'locked', title: 'Calculus Integral Proofs', mode: 'Stylus', updated: 'Yesterday', excerpt: 'Locked note · Handwritten substitutions and margin annotations.' },
+        { id: 'note-4', type: 'notes', group: 'week', preview: 'sketch', title: 'UI Motion Timing Curves', mode: 'Stylus', updated: 'Dec 14', excerpt: 'Sketched easing curves for sidebar expand/collapse and toolbar swap.' },
+        { id: 'note-5', type: 'notes', group: 'week', preview: 'locked', title: 'Reading Notes: Paperlike UX', mode: 'Typing', updated: 'Dec 13', excerpt: 'Locked note · Key takeaways on low-latency ink prediction.' },
+        { id: 'note-6', type: 'notes', group: 'week', preview: 'sketch', title: 'Wireframe: Folder Drawer', mode: 'Stylus', updated: 'Dec 11', excerpt: 'Nested folder states and collapsed icon rail spacing.' },
+        { id: 'note-7', type: 'notes', group: 'week', preview: 'doc', title: 'Sound & Voice Memo Ideas', mode: 'Typing', updated: 'Dec 10', excerpt: 'Inline REC indicator placement and timestamped audio markers.' }
+      ];
+
+      const FOLDERS = [
+        { name: 'Me', count: 2, tab: '#4C7EFF', body: 'rgba(52, 82, 148, 0.55)' },
+        { name: 'Admission', count: 3, tab: '#F44336', body: 'rgba(130, 48, 44, 0.55)' },
+        { name: 'PDF books & Slides', count: 0, tab: '#84C341', body: 'rgba(84, 114, 42, 0.65)' },
+        { name: 'Secret', count: 3, tab: '#BA55D3', body: 'rgba(92, 54, 128, 0.55)' },
+        { name: 'Others', count: 2, tab: '#9E9E9E', body: 'rgba(90, 90, 90, 0.55)' },
+        { name: 'Practice Sheet', count: 0, tab: '#9E9E9E', body: 'rgba(90, 90, 90, 0.55)' }
+      ];
+
+      let activeCategory = 'document';
+      let isExpanded = false;
+      let isLiveView = true;
+      let searchQuery = '';
+
+      const sidebar = document.getElementById('sidebar');
+      const toggleBtn = document.getElementById('toggleSidebarBtn');
+      const settingsBtn = document.getElementById('settingsBtn');
+      const labels = document.querySelectorAll('.sidebar-label');
+      const counts = document.querySelectorAll('.sidebar-count');
+      const icons = document.querySelectorAll('.sidebar-icon');
+      const foldersToggleBtn = document.getElementById('foldersToggleBtn');
+      const foldersSublist = document.getElementById('foldersSublist');
+      const pageTitle = document.getElementById('pageTitle');
+      const itemCountBadge = document.getElementById('itemCountBadge');
+      const cardsGrid = document.getElementById('cardsGrid');
+      const searchToggleBtn = document.getElementById('searchToggleBtn');
+      const searchBarRow = document.getElementById('searchBarRow');
+      const searchInput = document.getElementById('searchInput');
+      const viewModeToggleBtn = document.getElementById('viewModeToggleBtn');
+      const viewModeIcon = document.getElementById('viewModeIcon');
+      const toast = document.getElementById('toast');
+
+      function showToast(msg) {
+        toast.textContent = msg;
+        toast.hidden = false;
+        clearTimeout(showToast._t);
+        showToast._t = setTimeout(() => { toast.hidden = true; }, 2000);
+      }
+
+      const sidebarNavBtns = document.querySelectorAll('.sidebar-nav-btn');
+
+      function setSidebarExpanded(expanded) {
+        isExpanded = expanded;
+        toggleBtn.setAttribute('aria-expanded', String(expanded));
+        if (expanded) {
+          sidebar.classList.remove('w-16');
+          sidebar.classList.add('w-72');
+          settingsBtn.hidden = false;
+          labels.forEach(el => el.hidden = false);
+          counts.forEach(el => el.hidden = false);
+          sidebarNavBtns.forEach(btn => {
+            btn.classList.remove('w-10', 'h-10', 'mx-auto', 'justify-center');
+            btn.classList.add('w-full', 'px-gutter-md', 'py-gutter-sm', 'justify-between', 'gap-gutter-sm');
+          });
+        } else {
+          sidebar.classList.remove('w-72');
+          sidebar.classList.add('w-16');
+          settingsBtn.hidden = true;
+          foldersSublist.hidden = true;
+          labels.forEach(el => el.hidden = true);
+          counts.forEach(el => el.hidden = true);
+          sidebarNavBtns.forEach(btn => {
+            btn.classList.remove('w-full', 'px-gutter-md', 'py-gutter-sm', 'justify-between', 'gap-gutter-sm');
+            btn.classList.add('w-10', 'h-10', 'mx-auto', 'justify-center');
+          });
+        }
+      }
+
+      function renderFolders() {
+        itemCountBadge.textContent = String(FOLDERS.length);
+        cardsGrid.className = 'grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-gutter-lg items-stretch';
+        cardsGrid.innerHTML = FOLDERS.map(folder => `
+          <button type="button" class="folder-card group text-left relative rounded-md overflow-hidden aspect-square border border-dark-outline-variant/60 flex flex-col justify-between transition-transform duration-state-change hover:-translate-y-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary" style="background-color: ${folder.tab};">
+            ${folder.count > 0 ? `
+              <div class="mx-auto mt-2 w-4/5 h-10 rounded-t-sm bg-dark-primary/95 shadow-sm"></div>
+            ` : '<div class="h-10"></div>'}
+            <div class="relative z-10 flex-1 w-full p-gutter-md flex flex-col justify-between backdrop-blur-md border-t border-dark-primary/20 rounded-t-sm" style="background-color: ${folder.body};">
+              <span class="font-mono text-mono-sm tabular-nums text-dark-primary/90" data-design-text-token="mono-sm">${folder.count}</span>
+              <span class="font-label text-label-lg text-dark-primary text-balance leading-tight" data-design-text-token="label-lg">${folder.name}</span>
+            </div>
+          </button>
+        `).join('');
+
+        cardsGrid.querySelectorAll('.folder-card').forEach((card, idx) => {
+          card.addEventListener('click', () => {
+            showToast(`Opened folder "${FOLDERS[idx].name}" (${FOLDERS[idx].count} items)`);
+          });
+        });
+      }
+
+      function renderThumbnailBody(item) {
+        if (item.preview === 'cover') {
+          return `
+            <div class="w-full h-56 rounded-lg overflow-hidden bg-light-surface-container-low border border-dark-primary/15 flex flex-col shadow-lg">
+              <div class="h-16 bg-dark-secondary-container relative flex items-center justify-end px-gutter-md">
+                <div class="w-14 h-9 rounded-full bg-dark-primary/95 flex items-center justify-center shadow-sm">
+                  <i data-lucide="graduation-cap"  aria-hidden="true" class="w-5 h-5 text-ink-red"></i>
+                </div>
+              </div>
+              <div class="flex-1 p-gutter-md flex flex-col justify-between">
+                <span class="font-title text-title-md text-light-on-surface line-clamp-2" data-design-text-token="title-md">${item.title}</span>
+                <span class="font-label text-label-md text-light-on-surface-variant" data-design-text-token="label-md">${item.mode}</span>
+              </div>
+            </div>
+          `;
+        }
+        if (item.preview === 'locked') {
+          return `
+            <div class="w-full h-56 rounded-lg bg-dark-surface-container/75 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 flex items-center justify-center shadow-lg">
+              <i data-lucide="lock"  aria-hidden="true" class="w-9 h-9 text-dark-on-surface-variant"></i>
+            </div>
+          `;
+        }
+        if (item.preview === 'sketch') {
+          return `
+            <div class="w-full h-56 rounded-lg bg-dark-surface-container-low/90 backdrop-blur-2xl border border-dark-primary/15 p-gutter-md flex flex-col justify-between overflow-hidden shadow-lg">
+              <div class="flex items-center justify-between">
+                <span class="font-label text-label-md text-dark-secondary" data-design-text-token="label-md">Stylus Canvas</span>
+                <span class="w-2.5 h-2.5 rounded-full bg-ink-blue"></span>
+              </div>
+              <svg viewBox="0 0 200 100" class="w-full h-28" fill="none" aria-hidden="true">
+                <path d="M18 72 C 48 24, 90 88, 128 34 S 170 42, 184 22" stroke="#8EA8FF" stroke-width="3.5" stroke-linecap="round"/>
+                <path d="M32 48 L 86 48 L 96 72 L 42 72 Z" stroke="#F7E28C" stroke-width="2.5" stroke-linejoin="round"/>
+              </svg>
+              <span class="font-body text-body-md text-dark-on-surface-variant truncate" data-design-text-token="body-md">${item.excerpt}</span>
+            </div>
+          `;
+        }
+        return `
+          <div class="w-full h-56 rounded-lg bg-light-surface-container-lowest border border-dark-primary/15 p-gutter-md flex flex-col justify-between overflow-hidden shadow-lg">
+            <div class="flex flex-col gap-gutter-xs">
+              <div class="flex items-center justify-between border-b border-light-outline-variant pb-gutter-xs">
+                <span class="font-title text-title-md text-light-on-surface truncate" data-design-text-token="title-md">${item.title}</span>
+              </div>
+              <p class="font-body text-body-md text-light-on-surface-variant line-clamp-3" data-design-text-token="body-md">${item.excerpt}</p>
+            </div>
+            <div class="flex flex-col gap-gutter-xs pt-gutter-sm border-t border-light-outline-variant/60">
+              <div class="flex items-center gap-gutter-xs text-light-secondary">
+                <i data-lucide="check-square"  aria-hidden="true" class="w-3.5 h-3.5"></i>
+                <span class="font-label text-label-md text-light-on-surface" data-design-text-token="label-md">Live synced preview</span>
+              </div>
+              <div class="flex items-center gap-gutter-xs text-light-on-surface-variant">
+                <i data-lucide="square"  aria-hidden="true" class="w-3.5 h-3.5"></i>
+                <span class="font-label text-label-md text-light-on-surface-variant" data-design-text-token="label-md">${item.mode}</span>
+              </div>
+            </div>
+          </div>
+        `;
+      }
+
+      function renderLiveGroup(label, groupItems) {
+        if (!groupItems.length) return '';
+        return `
+          <div class="flex flex-col gap-gutter-md">
+            <h2 class="font-title text-title-md text-dark-on-surface-variant" data-design-text-token="title-md">${label}</h2>
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-gutter-lg">
+              ${groupItems.map(item => `
+                <article
+                  role="button"
+                  tabindex="0"
+                  data-id="${item.id}"
+                  data-component-id="card-interactive-2"
+                  data-component-type="card"
+                  data-component-variant="interactive"
+                  class="live-note-card group flex flex-col items-center gap-gutter-sm cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary rounded-lg transition-transform duration-state-change hover:-translate-y-0.5"
+                >
+                  ${renderThumbnailBody(item)}
+                  <div class="w-full px-gutter-xs flex flex-col items-center text-center gap-gutter-xs">
+                    <h3 class="font-title text-title-md text-dark-primary line-clamp-2" data-design-text-token="title-md">${item.title}</h3>
+                    <span class="font-mono text-mono-sm tabular-nums text-dark-on-surface-variant" data-design-text-token="mono-sm">${item.updated}</span>
+                  </div>
+                </article>
+              `).join('')}
+            </div>
+          </div>
+        `;
+      }
+
+      function renderCards() {
+        if (activeCategory === 'folders') {
+          renderFolders();
+          return;
+        }
+        const filtered = ITEMS.filter(item => {
+          const catMatch = activeCategory === 'all' || item.type === activeCategory;
+          const q = searchQuery.trim().toLowerCase();
+          const qMatch = !q || item.title.toLowerCase().includes(q) || item.mode.toLowerCase().includes(q) || item.excerpt.toLowerCase().includes(q);
+          return catMatch && qMatch;
+        });
+
+        itemCountBadge.textContent = String(filtered.length);
+
+        if (isLiveView) {
+          cardsGrid.className = 'flex flex-col gap-gutter-xl';
+          const todayItems = filtered.filter(i => i.group === 'today');
+          const weekItems = filtered.filter(i => i.group === 'week');
+          cardsGrid.innerHTML = renderLiveGroup('Today', todayItems) + renderLiveGroup('This week', weekItems);
+          if (window.lucide) lucide.createIcons();
+
+          cardsGrid.querySelectorAll('.live-note-card').forEach(card => {
+            card.addEventListener('click', () => {
+              const found = filtered.find(i => i.id === card.dataset.id);
+              if (found) showToast(`Opened "${found.title}"`);
+            });
+          });
+          return;
+        }
+
+        cardsGrid.className = 'grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-gutter-lg items-stretch';
+        cardsGrid.innerHTML = filtered.map(item => {
+          const isStylus = item.mode.includes('Stylus');
+          const modeIcon = item.mode === 'Stylus' ? 'pen-tool' : (isStylus ? 'pen-line' : 'keyboard');
+          return `
+            <article
+              role="button"
+              tabindex="0"
+              data-component-id="card-interactive-2"
+              data-component-type="card"
+              data-component-variant="interactive"
+              class="h-full p-gutter-lg rounded-lg bg-dark-surface-container/75 backdrop-blur-xl border border-dark-outline-variant/60 hover:bg-dark-surface-container-high/85 transition-colors duration-state-change flex flex-col justify-between gap-gutter-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-dark-primary"
+            >
+              <div class="flex flex-col gap-gutter-sm">
+                <header class="flex items-start justify-between gap-gutter-sm">
+                  <h2 class="font-title text-title-md text-dark-primary text-balance" data-design-text-token="title-md">${item.title}</h2>
+                  <span class="w-8 h-8 rounded-full bg-dark-surface-container-high flex items-center justify-center shrink-0 text-dark-on-surface-variant" title="${item.mode}">
+                    <i data-lucide="${modeIcon}" class="w-4 h-4" aria-hidden="true"></i>
+                  </span>
+                </header>
+                <p class="font-body text-body-md text-dark-on-surface-variant text-pretty" data-design-text-token="body-md">${item.excerpt}</p>
+              </div>
+              <footer class="flex items-center justify-between gap-gutter-sm pt-gutter-sm border-t border-dark-outline-variant">
+                <span class="font-label text-label-md text-dark-on-surface-variant" data-design-text-token="label-md">${item.mode}</span>
+                <span class="font-mono text-mono-sm tabular-nums text-dark-on-surface-variant" data-design-text-token="mono-sm">${item.updated}</span>
+              </footer>
+            </article>
+          `;
+        }).join('');
+        if (window.lucide) lucide.createIcons();
+
+        cardsGrid.querySelectorAll('article').forEach((card, idx) => {
+          card.addEventListener('click', () => {
+            showToast(`Opened "${filtered[idx].title}"`);
+          });
+        });
+      }
+
+      toggleBtn.addEventListener('click', () => setSidebarExpanded(!isExpanded));
+
+      viewModeToggleBtn.addEventListener('click', () => {
+        isLiveView = !isLiveView;
+        viewModeToggleBtn.innerHTML = `<i data-lucide="${isLiveView ? 'rows-3' : 'layout-grid'}" class="w-5 h-5" aria-hidden="true"></i>`;
+        renderCards();
+      });
+
+      foldersToggleBtn.addEventListener('click', () => {
+        activeCategory = 'folders';
+        pageTitle.textContent = 'Folders';
+        document.querySelectorAll('.nav-cat-btn').forEach(b => {
+          b.setAttribute('aria-current', 'false');
+          b.classList.remove('bg-dark-surface-container-highest', 'text-dark-primary');
+          b.classList.add('text-dark-on-surface');
+        });
+        if (isExpanded) foldersSublist.hidden = !foldersSublist.hidden;
+        renderCards();
+      });
+
+      document.querySelectorAll('.nav-cat-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          activeCategory = btn.dataset.category;
+          const titleMap = { all: 'All Note & Document', document: 'Document', notes: 'Notes' };
+          pageTitle.textContent = titleMap[activeCategory] || 'Document';
+
+          document.querySelectorAll('.nav-cat-btn').forEach(b => {
+            const active = b.dataset.category === activeCategory;
+            b.setAttribute('aria-current', active ? 'page' : 'false');
+            b.classList.toggle('bg-dark-surface-container-highest', active);
+            b.classList.toggle('text-dark-primary', active);
+            b.classList.toggle('text-dark-on-surface', !active);
+          });
+
+          renderCards();
+        });
+      });
+
+      searchToggleBtn.addEventListener('click', () => {
+        searchBarRow.hidden = !searchBarRow.hidden;
+        if (!searchBarRow.hidden) searchInput.focus();
+      });
+
+      searchInput.addEventListener('input', (e) => {
+        searchQuery = e.target.value;
+        renderCards();
+      });
+
+      document.getElementById('startNoteBtn').addEventListener('click', () => {
+        showToast('Starting new note in Typing & Stylus studio...');
+      });
+
+      document.getElementById('quickAddBtn').addEventListener('click', () => {
+        showToast('Created new untitled document');
+      });
+
+      renderCards();
+      if (window.lucide) lucide.createIcons();
+    })();
+  </script>
+
+
+</body></html>

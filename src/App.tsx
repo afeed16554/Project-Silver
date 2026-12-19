@@ -1,0 +1,182 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { LibraryWorkspace } from './components/LibraryWorkspace';
+import { NoteEditor } from './components/NoteEditor';
+import { StylusSettingsModal } from './components/StylusSettingsModal';
+import { Toast } from './components/Toast';
+import { useWorkspaceStore } from './store/useWorkspaceStore';
+import {
+  hideNativeSplash,
+  registerAndroidBackButton,
+  syncNativeSystemBars,
+} from './native/androidBridge';
+
+export default function App() {
+  const {
+    notes,
+    folders,
+    lastOpenedId,
+    darkMode,
+    stylusSettings,
+    loading,
+    error,
+    saveStatus,
+    createNote,
+    duplicateNote,
+    updateNote,
+    markOpened,
+    deleteNote,
+    createFolder,
+    toggleDarkMode,
+    updateStylusSettings,
+    resetWorkspace,
+    flushPendingSaves,
+  } = useWorkspaceStore();
+
+  const [activeNoteId, setActiveNoteId] = useState<string | null>(null);
+  const [stylusModal, setStylusModal] = useState<{ open: boolean; tab: 'settings' | 'diagnostics' }>({
+    open: false,
+    tab: 'settings',
+  });
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    toastTimerRef.current = window.setTimeout(() => setToastMsg(null), 2400);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
+
+  const activeNote = activeNoteId ? notes.find((n) => n.id === activeNoteId) ?? null : null;
+
+  const handleOpenNote = useCallback(
+    (noteId: string) => {
+      markOpened(noteId);
+      setActiveNoteId(noteId);
+    },
+    [markOpened],
+  );
+
+  const handleCreateNote = useCallback(
+    (type: 'document' | 'notes', mode: 'stylus' | 'typing', folderId?: string) => {
+      const created = createNote({ type, defaultEditorMode: mode, folderId });
+      setActiveNoteId(created.id);
+      showToast(`Created "${created.title}"`);
+    },
+    [createNote, showToast],
+  );
+
+  const handleBack = useCallback(() => {
+    void flushPendingSaves();
+    setActiveNoteId(null);
+  }, [flushPendingSaves]);
+
+  useEffect(() => {
+    void syncNativeSystemBars(darkMode);
+  }, [darkMode]);
+
+  useEffect(() => {
+    if (!loading) {
+      void hideNativeSplash();
+    }
+  }, [loading]);
+
+  useEffect(() => {
+    return registerAndroidBackButton(() => {
+      if (stylusModal.open) {
+        setStylusModal((s) => ({ ...s, open: false }));
+        return true;
+      }
+      if (activeNoteId) {
+        handleBack();
+        return true;
+      }
+      return false;
+    });
+  }, [activeNoteId, handleBack, stylusModal.open]);
+
+  if (loading) {
+    return (
+      <div className="min-h-screen w-full bg-dark-surface text-dark-on-surface flex items-center justify-center">
+        <div className="px-gutter-lg py-gutter-md rounded-full bg-dark-surface-container border border-dark-primary/15 font-label text-label-md">
+          Loading Note &amp; Stylus workspace...
+        </div>
+      </div>
+    );
+  }
+
+  if (error) {
+    return (
+      <div className="min-h-screen w-full bg-dark-surface text-dark-on-surface flex items-center justify-center p-gutter-lg">
+        <div className="max-w-md rounded-xl bg-dark-surface-container border border-ink-red/40 p-gutter-lg flex flex-col gap-gutter-sm">
+          <h1 className="font-headline text-headline-md text-dark-primary">Storage error</h1>
+          <p className="font-body text-body-md text-dark-on-surface-variant">{error}</p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {activeNote ? (
+        <NoteEditor
+          note={activeNote}
+          folders={folders}
+          stylusSettings={stylusSettings}
+          saveStatus={saveStatus}
+          onUpdateNote={updateNote}
+          onUpdateStylusSettings={updateStylusSettings}
+          onDeleteNote={deleteNote}
+          onBack={handleBack}
+          onOpenStylusSettings={(tab = 'settings') => setStylusModal({ open: true, tab })}
+          onToast={showToast}
+        />
+      ) : (
+        <LibraryWorkspace
+          notes={notes}
+          folders={folders}
+          lastOpenedId={lastOpenedId}
+          darkMode={darkMode}
+          onOpenNote={handleOpenNote}
+          onCreateNote={handleCreateNote}
+          onDuplicateNote={(id) => {
+            duplicateNote(id);
+          }}
+          onDeleteNote={deleteNote}
+          onRenameNote={(id, title) =>
+            updateNote(id, (prev) => ({ ...prev, title }))
+          }
+          onMoveNote={(id, folderId) =>
+            updateNote(id, (prev) => ({ ...prev, folderId }))
+          }
+          onToggleFavorite={(id) =>
+            updateNote(id, (prev) => ({ ...prev, favorite: !prev.favorite }))
+          }
+          onToggleLock={(id) =>
+            updateNote(id, (prev) => ({ ...prev, locked: !prev.locked }))
+          }
+          onCreateFolder={createFolder}
+          onToggleDarkMode={toggleDarkMode}
+          onResetWorkspace={() => void resetWorkspace()}
+          onOpenStylusSettings={(tab = 'settings') => setStylusModal({ open: true, tab })}
+          onToast={showToast}
+        />
+      )}
+
+      <StylusSettingsModal
+        open={stylusModal.open}
+        initialTab={stylusModal.tab}
+        settings={stylusSettings}
+        onUpdateSettings={updateStylusSettings}
+        onClose={() => setStylusModal((s) => ({ ...s, open: false }))}
+      />
+
+      <Toast message={toastMsg} />
+    </>
+  );
+}

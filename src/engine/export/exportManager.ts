@@ -402,13 +402,15 @@ export async function renderPageToCanvas(
 
   // Render sticky notes
   for (const st of page.stickyNotes) {
+    const sw = st.width ?? 190;
+    const sh = st.height ?? 120;
     ctx.save();
     ctx.fillStyle = st.color || '#F7E28C';
-    ctx.fillRect(st.x, st.y, 190, 120);
+    ctx.fillRect(st.x, st.y, sw, sh);
     ctx.fillStyle = '#1C1B1B';
     ctx.font = '500 14px Geist, sans-serif';
     let sy = st.y + 24;
-    wrapText(ctx, st.text, 166).slice(0, 5).forEach((ln) => {
+    wrapText(ctx, st.text, Math.max(80, sw - 24)).slice(0, Math.max(3, Math.floor((sh - 30) / 19))).forEach((ln) => {
       ctx.fillText(ln, st.x + 12, sy);
       sy += 19;
     });
@@ -530,7 +532,7 @@ async function deliverPdfFile(
         return 'canceled';
       }
       await Filesystem.writeFile({
-        path: `NoteAndStylus/${filename}`,
+        path: `SilverNote/${filename}`,
         data: base64,
         directory: Directory.Documents,
         recursive: true,

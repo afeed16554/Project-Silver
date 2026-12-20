@@ -1,7 +1,7 @@
 export type NoteType = 'document' | 'notes';
 export type NoteGroup = 'today' | 'week';
 export type NotePreviewKind = 'cover' | 'doc' | 'table' | 'sketch' | 'locked';
-export type LibraryCategory = 'all' | 'document' | 'notes' | 'folders' | 'bookmarks';
+export type LibraryCategory = 'all' | 'document' | 'notes' | 'voice' | 'folders' | 'bookmarks';
 export type ViewMode = 'live' | 'detail';
 export type EditorMode = 'stylus' | 'typing' | 'reading';
 
@@ -116,6 +116,13 @@ export interface Stroke {
 
 export type AttachmentKind = 'image' | 'pdf' | 'audio' | 'recording' | 'scan';
 
+export interface AttachmentCrop {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface AttachmentRef {
   id: string;
   kind: AttachmentKind;
@@ -127,6 +134,10 @@ export interface AttachmentRef {
   x?: number;
   y?: number;
   width?: number;
+  height?: number;
+  zIndex?: number;
+  rotation?: number;
+  crop?: AttachmentCrop;
 }
 
 export interface StickyNoteItem {
@@ -135,6 +146,8 @@ export interface StickyNoteItem {
   color: string;
   x: number;
   y: number;
+  width?: number;
+  height?: number;
 }
 
 export interface TextBoxItem {
@@ -143,6 +156,16 @@ export interface TextBoxItem {
   x: number;
   y: number;
   width: number;
+}
+
+export interface EquationItem {
+  id: string;
+  latex: string;
+  x: number;
+  y: number;
+  width?: number;
+  fontSize?: number;
+  color?: string;
 }
 
 export interface NotePage {
@@ -154,9 +177,12 @@ export interface NotePage {
   attachments: AttachmentRef[];
   stickyNotes: StickyNoteItem[];
   textBoxes: TextBoxItem[];
+  equations?: EquationItem[];
   template?: PageTemplate;
   background?: PageBackgroundId;
   pdfPageImageId?: string;
+  pdfSourceBlobId?: string;
+  pdfPageNumber?: number;
 }
 
 export interface CoverConfig {
@@ -183,6 +209,7 @@ export interface NoteEditorPrefs {
   eraserConfig: EraserConfig;
   fontIdx: number;
   sizeIdx: number;
+  fontSizePx?: number;
   spacingIdx: number;
   alignMode: 'left' | 'center' | 'right';
   inkLayerVisible: boolean;
@@ -335,4 +362,5 @@ export interface WorkspaceSnapshot {
   lastOpenedId: string | null;
   darkMode: boolean;
   stylusSettings: StylusSettings;
+  lockPolicy?: import('./utils/noteSecurity').NoteLockPolicy;
 }

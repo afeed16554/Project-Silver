@@ -17,6 +17,7 @@ export default function App() {
     lastOpenedId,
     darkMode,
     stylusSettings,
+    lockPolicy,
     loading,
     error,
     saveStatus,
@@ -29,6 +30,7 @@ export default function App() {
     createFolder,
     toggleDarkMode,
     updateStylusSettings,
+    updateLockPolicy,
     resetWorkspace,
     flushPendingSaves,
   } = useWorkspaceStore();
@@ -105,7 +107,7 @@ export default function App() {
     return (
       <div className="min-h-screen w-full bg-dark-surface text-dark-on-surface flex items-center justify-center">
         <div className="px-gutter-lg py-gutter-md rounded-full bg-dark-surface-container border border-dark-primary/15 font-label text-label-md">
-          Loading Note &amp; Stylus workspace...
+          Loading Silver Note workspace...
         </div>
       </div>
     );
@@ -129,9 +131,11 @@ export default function App() {
           note={activeNote}
           folders={folders}
           stylusSettings={stylusSettings}
+          lockPolicy={lockPolicy}
           saveStatus={saveStatus}
           onUpdateNote={updateNote}
           onUpdateStylusSettings={updateStylusSettings}
+          onUpdateLockPolicy={updateLockPolicy}
           onDeleteNote={deleteNote}
           onBack={handleBack}
           onOpenStylusSettings={(tab = 'settings') => setStylusModal({ open: true, tab })}
@@ -144,6 +148,8 @@ export default function App() {
           lastOpenedId={lastOpenedId}
           darkMode={darkMode}
           stylusFingerDrawing={stylusSettings.fingerDrawing}
+          lockPolicy={lockPolicy}
+          onUpdateLockPolicy={updateLockPolicy}
           onOpenNote={handleOpenNote}
           onCreateNote={handleCreateNote}
           onImportPdfNote={(imported) => {

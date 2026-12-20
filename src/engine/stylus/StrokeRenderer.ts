@@ -242,8 +242,10 @@ function traceSmoothQuadraticPath(ctx: CanvasRenderingContext2D, pts: StrokePoin
 }
 
 /**
- * Render a pressure-modulated variable-width stroke as a continuous filled
- * smooth polygon contour along a quadratic midpoint spline with proper outward end caps.
+ * Render a pressure-modulated variable-width stroke as a smooth, spike-free,
+ * high-speed outline along a quadratic midpoint spline.
+ * Filters micro-jitter reversals, caps subdivision for 120Hz Android WebView speed,
+ * and stamps rounded joints at sharp hairpin bends so tangent spikes never occur.
  */
 function renderVariableWidthSpline(
   ctx: CanvasRenderingContext2D,
@@ -252,54 +254,89 @@ function renderVariableWidthSpline(
 ): void {
   if (pts.length < 2) return;
 
+  // Step 1: Reject near-zero jitter samples that destabilize tangents on Android S Pen
+  const clean: StrokePoint[] = [pts[0]];
+  for (let i = 1; i < pts.length; i++) {
+    const prev = clean[clean.length - 1];
+    const curr = pts[i];
+    const d = Math.hypot(curr.x - prev.x, curr.y - prev.y);
+    if (d < 0.85 && i < pts.length - 1) continue;
+    // Reject single-frame spike reversals when a tiny jump flips sharply backwards
+    if (clean.length >= 2 && d < 3.2 && i < pts.length - 1) {
+      const pp = clean[clean.length - 2];
+      const ax = prev.x - pp.x;
+      const ay = prev.y - pp.y;
+      const bx = curr.x - prev.x;
+      const by = curr.y - prev.y;
+      const al = Math.hypot(ax, ay);
+      if (al > 1.2) {
+        const cos = (ax * bx + ay * by) / (al * (d || 1));
+        if (cos < -0.92 && Math.hypot(curr.x - pp.x, curr.y - pp.y) < 2.2) {
+          continue;
+        }
+      }
+    }
+    clean.push(curr);
+  }
+
+  if (clean.length < 2) {
+    const p0 = clean[0];
+    ctx.beginPath();
+    ctx.arc(p0.x, p0.y, Math.max(0.5, radiusAtPoint(p0)), 0, Math.PI * 2);
+    ctx.fill();
+    return;
+  }
+
+  // Step 2: Fast midpoint quadratic sampling with capped steps for low-latency writing
   const spine: { x: number; y: number; r: number }[] = [];
   const pushSample = (x: number, y: number, r: number) => {
     const prev = spine[spine.length - 1];
-    if (prev && Math.hypot(x - prev.x, y - prev.y) < 0.45) {
-      prev.r = prev.r * 0.5 + r * 0.5;
+    if (prev && Math.hypot(x - prev.x, y - prev.y) < 0.9) {
+      prev.r = prev.r * 0.55 + r * 0.45;
       return;
     }
     spine.push({ x, y, r });
   };
 
-  pushSample(pts[0].x, pts[0].y, radiusAtPoint(pts[0]));
+  pushSample(clean[0].x, clean[0].y, radiusAtPoint(clean[0]));
 
-  if (pts.length === 2) {
-    const r0 = radiusAtPoint(pts[0]);
-    const r1 = radiusAtPoint(pts[1]);
-    const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
-    const steps = Math.max(1, Math.min(8, Math.ceil(dist / 4)));
+  if (clean.length === 2) {
+    const r0 = radiusAtPoint(clean[0]);
+    const r1 = radiusAtPoint(clean[1]);
+    const dist = Math.hypot(clean[1].x - clean[0].x, clean[1].y - clean[0].y);
+    const steps = Math.max(1, Math.min(4, Math.ceil(dist / 6)));
     for (let s = 1; s <= steps; s++) {
       const t = s / steps;
       pushSample(
-        pts[0].x + (pts[1].x - pts[0].x) * t,
-        pts[0].y + (pts[1].y - pts[0].y) * t,
+        clean[0].x + (clean[1].x - clean[0].x) * t,
+        clean[0].y + (clean[1].y - clean[0].y) * t,
         r0 + (r1 - r0) * t,
       );
     }
   } else {
-    let prevX = pts[0].x;
-    let prevY = pts[0].y;
-    let prevR = radiusAtPoint(pts[0]);
+    let prevX = clean[0].x;
+    let prevY = clean[0].y;
+    let prevR = radiusAtPoint(clean[0]);
 
-    for (let i = 1; i < pts.length - 1; i++) {
-      const c = pts[i];
-      const next = pts[i + 1];
+    for (let i = 1; i < clean.length - 1; i++) {
+      const c = clean[i];
+      const next = clean[i + 1];
       const endX = (c.x + next.x) * 0.5;
       const endY = (c.y + next.y) * 0.5;
       const cR = radiusAtPoint(c);
       const endR = (cR + radiusAtPoint(next)) * 0.5;
       const approxLen =
         Math.hypot(c.x - prevX, c.y - prevY) + Math.hypot(endX - c.x, endY - c.y);
-      const steps = Math.max(2, Math.min(10, Math.ceil(approxLen / 4)));
+      const steps = approxLen > 14 ? Math.min(4, Math.ceil(approxLen / 7)) : approxLen > 5 ? 2 : 1;
 
       for (let s = 1; s <= steps; s++) {
         const t = s / steps;
         const inv = 1 - t;
-        const x = inv * inv * prevX + 2 * inv * t * c.x + t * t * endX;
-        const y = inv * inv * prevY + 2 * inv * t * c.y + t * t * endY;
-        const r = inv * inv * prevR + 2 * inv * t * cR + t * t * endR;
-        pushSample(x, y, r);
+        pushSample(
+          inv * inv * prevX + 2 * inv * t * c.x + t * t * endX,
+          inv * inv * prevY + 2 * inv * t * c.y + t * t * endY,
+          inv * inv * prevR + 2 * inv * t * cR + t * t * endR,
+        );
       }
 
       prevX = endX;
@@ -307,11 +344,12 @@ function renderVariableWidthSpline(
       prevR = endR;
     }
 
-    const last = pts[pts.length - 1];
+    const last = clean[clean.length - 1];
     pushSample(last.x, last.y, radiusAtPoint(last));
   }
 
-  if (spine.length < 2) {
+  const n = spine.length;
+  if (n < 2) {
     const s0 = spine[0];
     if (s0) {
       ctx.beginPath();
@@ -321,69 +359,52 @@ function renderVariableWidthSpline(
     return;
   }
 
-  // Lightly smooth spine radii for silky tapering
-  const n = spine.length;
+  // Step 3: Smooth radii lightly so pressure transitions never bulge abruptly
   const smoothR: number[] = new Array(n);
   for (let i = 0; i < n; i++) {
     const rPrev = spine[Math.max(0, i - 1)].r;
     const rCur = spine[i].r;
     const rNext = spine[Math.min(n - 1, i + 1)].r;
-    smoothR[i] = rPrev * 0.25 + rCur * 0.5 + rNext * 0.25;
+    smoothR[i] = Math.max(0.45, rPrev * 0.25 + rCur * 0.5 + rNext * 0.25);
   }
 
-  const leftX: number[] = new Array(n);
-  const leftY: number[] = new Array(n);
-  const rightX: number[] = new Array(n);
-  const rightY: number[] = new Array(n);
+  // Step 4: Emit overlapping convex capsule quads between consecutive spine segments
+  // + circular joints — 100% immune to self-intersection, bow-tie flips, and tangent spikes!
+  for (let i = 0; i < n - 1; i++) {
+    const a = spine[i];
+    const b = spine[i + 1];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len = Math.hypot(dx, dy);
+    const ra = smoothR[i];
+    const rb = smoothR[i + 1];
 
-  for (let i = 0; i < n; i++) {
-    const a = spine[Math.max(0, i - 1)];
-    const b = spine[Math.min(n - 1, i + 1)];
-    let tx = b.x - a.x;
-    let ty = b.y - a.y;
-    const len = Math.hypot(tx, ty) || 1;
-    tx /= len;
-    ty /= len;
-    const nx = -ty;
-    const ny = tx;
-    const r = Math.max(0.45, smoothR[i]);
-    leftX[i] = spine[i].x + nx * r;
-    leftY[i] = spine[i].y + ny * r;
-    rightX[i] = spine[i].x - nx * r;
-    rightY[i] = spine[i].y - ny * r;
-  }
-
-  // Single continuous filled outline with outward-sweeping rounded start/end caps
-  ctx.beginPath();
-  ctx.moveTo(leftX[0], leftY[0]);
-  for (let i = 1; i < n; i++) {
-    ctx.lineTo(leftX[i], leftY[i]);
-  }
-  const end = spine[n - 1];
-  const endRightAngle = Math.atan2(rightY[n - 1] - end.y, rightX[n - 1] - end.x);
-  ctx.arc(end.x, end.y, Math.max(0.45, smoothR[n - 1]), endRightAngle + Math.PI, endRightAngle, true);
-  for (let i = n - 2; i >= 0; i--) {
-    ctx.lineTo(rightX[i], rightY[i]);
-  }
-  const start = spine[0];
-  const startLeftAngle = Math.atan2(leftY[0] - start.y, leftX[0] - start.x);
-  ctx.arc(start.x, start.y, Math.max(0.45, smoothR[0]), startLeftAngle + Math.PI, startLeftAngle, true);
-  ctx.closePath();
-  ctx.fill();
-
-  // Fill circular joint stamps at sharp hairpin turns so 180-degree zig-zags stay solid
-  for (let i = 1; i < n - 1; i++) {
-    const ax = spine[i].x - spine[i - 1].x;
-    const ay = spine[i].y - spine[i - 1].y;
-    const bx = spine[i + 1].x - spine[i].x;
-    const by = spine[i + 1].y - spine[i].y;
-    const dot = ax * bx + ay * by;
-    if (dot < 0) {
+    if (len < 0.05) {
       ctx.beginPath();
-      ctx.arc(spine[i].x, spine[i].y, Math.max(0.5, smoothR[i]), 0, Math.PI * 2);
+      ctx.arc(a.x, a.y, Math.max(ra, rb), 0, Math.PI * 2);
       ctx.fill();
+      continue;
     }
+
+    const nx = -dy / len;
+    const ny = dx / len;
+    ctx.beginPath();
+    ctx.moveTo(a.x + nx * ra, a.y + ny * ra);
+    ctx.lineTo(b.x + nx * rb, b.y + ny * rb);
+    ctx.lineTo(b.x - nx * rb, b.y - ny * rb);
+    ctx.lineTo(a.x - nx * ra, a.y - ny * ra);
+    ctx.closePath();
+    ctx.fill();
+
+    // Smooth round cap at each joint prevents notches on tight cursive bends
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, rb, 0, Math.PI * 2);
+    ctx.fill();
   }
+
+  ctx.beginPath();
+  ctx.arc(spine[0].x, spine[0].y, smoothR[0], 0, Math.PI * 2);
+  ctx.fill();
 }
 
 /* ===== Cached Canvas 2D Tape Patterns ===== */
@@ -763,23 +784,42 @@ function renderLaserOverlay(
     return;
   }
 
-  // Fading smooth laser line trail
-  for (let i = 1; i < trail.length; i++) {
-    const a = trail[i - 1];
-    const b = trail[i];
-    const age = now - b.t;
-    if (age >= maxAgeMs) continue;
-    const life = 1 - age / maxAgeMs;
-    ctx.globalAlpha = life * life * 0.95;
-    ctx.strokeStyle =
-      config.colorMode === 'rainbow'
-        ? `hsl(${(i * 9 + now * 0.12) % 360}, 95%, 70%)`
-        : config.color;
-    ctx.lineWidth = 1.6 + life * 4.4;
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.stroke();
+  // Silky-smooth fading laser line trail using continuous quadratic midpoint curves
+  const activeTrail = trail.filter((p) => now - p.t < maxAgeMs);
+  if (activeTrail.length >= 2) {
+    // Draw in smooth overlapping quadratic bands (tail -> head) for seamless taper & glow
+    const bands = 4;
+    for (let b = 0; b < bands; b++) {
+      const startIdx = Math.floor((b / bands) * (activeTrail.length - 1));
+      const endIdx = Math.min(
+        activeTrail.length,
+        Math.ceil(((b + 1) / bands) * activeTrail.length) + 1,
+      );
+      const slice = activeTrail.slice(startIdx, endIdx);
+      if (slice.length < 2) continue;
+      const midPt = slice[Math.floor(slice.length / 2)];
+      const life = Math.max(0, 1 - (now - midPt.t) / maxAgeMs);
+      if (life <= 0.02) continue;
+
+      const baseCol =
+        config.colorMode === 'rainbow'
+          ? `hsl(${(b * 48 + now * 0.16) % 360}, 95%, 68%)`
+          : config.color;
+
+      // Soft outer glow
+      ctx.globalAlpha = life * life * 0.34;
+      ctx.strokeStyle = baseCol;
+      ctx.lineWidth = 4.5 + life * 7.5;
+      traceSmoothQuadraticPath(ctx, slice);
+      ctx.stroke();
+
+      // Crisp inner beam
+      ctx.globalAlpha = life * 0.96;
+      ctx.strokeStyle = config.colorMode === 'rainbow' ? baseCol : '#FFFFFF';
+      ctx.lineWidth = 1.6 + life * 2.8;
+      traceSmoothQuadraticPath(ctx, slice);
+      ctx.stroke();
+    }
   }
   ctx.restore();
 }

@@ -6,25 +6,85 @@ export interface GestureState {
   translateY: number;
 }
 
+export interface PinchGestureUpdate extends GestureState {
+  dx: number;
+  dy: number;
+  centerX: number;
+  centerY: number;
+}
+
 interface TouchPoint {
   x: number;
   y: number;
 }
 
+const MIN_PINCH_DIST = 12;
+
 /**
  * Manages deliberate two-finger pan/zoom gestures without interfering with active stylus input.
+ * Uses cumulative baseline tracking (startScale * dist / startDist) so slow incremental pinches
+ * never stall on 2-decimal zoom quantization.
  */
 export class TouchGestureManager {
   private touches = new Map<number, TouchPoint>();
-  private lastDist = 0;
+  private startDist = 0;
+  private startScale = 1;
   private lastCenter: TouchPoint | null = null;
+  private activeTwoFinger = false;
 
-  onPointerDown(pointerId: number, x: number, y: number): void {
+  beginTwoFinger(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    currentScale = 1,
+  ): void {
+    this.startDist = Math.max(MIN_PINCH_DIST, Math.hypot(x2 - x1, y2 - y1));
+    this.startScale = clampEditorZoom(currentScale);
+    this.lastCenter = { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
+    this.activeTwoFinger = true;
+  }
+
+  updateTwoFinger(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    current: GestureState,
+  ): PinchGestureUpdate | null {
+    if (!this.activeTwoFinger || !this.lastCenter || this.startDist <= 0) {
+      return null;
+    }
+    const dist = Math.max(MIN_PINCH_DIST, Math.hypot(x2 - x1, y2 - y1));
+    const center = { x: (x1 + x2) / 2, y: (y1 + y2) / 2 };
+    const ratio = dist / this.startDist;
+    const nextScale = clampEditorZoom(this.startScale * ratio);
+    const dx = center.x - this.lastCenter.x;
+    const dy = center.y - this.lastCenter.y;
+    this.lastCenter = center;
+
+    return {
+      scale: nextScale,
+      translateX: current.translateX + dx,
+      translateY: current.translateY + dy,
+      dx,
+      dy,
+      centerX: center.x,
+      centerY: center.y,
+    };
+  }
+
+  endTwoFinger(): void {
+    this.startDist = 0;
+    this.lastCenter = null;
+    this.activeTwoFinger = false;
+  }
+
+  onPointerDown(pointerId: number, x: number, y: number, currentScale = 1): void {
     this.touches.set(pointerId, { x, y });
     if (this.touches.size === 2) {
       const [a, b] = Array.from(this.touches.values());
-      this.lastDist = Math.hypot(b.x - a.x, b.y - a.y);
-      this.lastCenter = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      this.beginTwoFinger(a.x, a.y, b.x, b.y, currentScale);
     }
   }
 
@@ -33,35 +93,18 @@ export class TouchGestureManager {
     x: number,
     y: number,
     current: GestureState,
-  ): GestureState | null {
+  ): PinchGestureUpdate | null {
     if (!this.touches.has(pointerId)) return null;
     this.touches.set(pointerId, { x, y });
-    if (this.touches.size !== 2 || !this.lastCenter || this.lastDist === 0) return null;
-
+    if (this.touches.size !== 2) return null;
     const [a, b] = Array.from(this.touches.values());
-    const dist = Math.hypot(b.x - a.x, b.y - a.y);
-    const center = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-
-    const ratio = dist / this.lastDist;
-    const nextScale = clampEditorZoom(current.scale * ratio);
-    const dx = center.x - this.lastCenter.x;
-    const dy = center.y - this.lastCenter.y;
-
-    this.lastDist = dist;
-    this.lastCenter = center;
-
-    return {
-      scale: nextScale,
-      translateX: current.translateX + dx,
-      translateY: current.translateY + dy,
-    };
+    return this.updateTwoFinger(a.x, a.y, b.x, b.y, current);
   }
 
   onPointerUp(pointerId: number): void {
     this.touches.delete(pointerId);
     if (this.touches.size < 2) {
-      this.lastDist = 0;
-      this.lastCenter = null;
+      this.endTwoFinger();
     }
   }
 
@@ -69,9 +112,12 @@ export class TouchGestureManager {
     return this.touches.size;
   }
 
+  isPinching(): boolean {
+    return this.activeTwoFinger;
+  }
+
   reset(): void {
     this.touches.clear();
-    this.lastDist = 0;
-    this.lastCenter = null;
+    this.endTwoFinger();
   }
 }

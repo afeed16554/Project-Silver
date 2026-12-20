@@ -1,5 +1,21 @@
-import { memo, useCallback, useEffect, useMemo, useRef } from 'react';
-import { FileText, Mic, Plus, StickyNote, Trash2, X } from 'lucide-react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ChevronsDown,
+  ChevronsUp,
+  Copy,
+  Crop,
+  FileText,
+  GripHorizontal,
+  Mic,
+  Palette,
+  Plus,
+  Scissors,
+  StickyNote,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { COVER_PALETTES, PAGE_BACKGROUND_STYLES } from '../data/seed';
 import {
   eraseAreaFromStrokes,
@@ -13,11 +29,17 @@ import { countSyncedStrokesForRecording, formatDurationMs } from '../engine/audi
 import { StylusInputManager } from '../engine/stylus/StylusInputManager';
 import { resolveButtonShortcut } from '../engine/stylus/stylusButtons';
 import { stripHtmlToExcerpt } from '../store/useWorkspaceStore';
+import { renderPdfPageVector } from '../engine/import/pdfImporter';
 import { getPageLayoutMetrics, mapClientPointToLogicalCanvas } from '../utils/pageGeometry';
+import { findEnclosingTableCell, type ActiveTableContext } from '../utils/tableDom';
+import { sanitizeHrefUrl } from '../utils/noteSecurity';
+import { MAX_UNDO_HISTORY, pushHistorySnapshot } from '../utils/history';
 import type {
+  AttachmentRef,
   ButtonShortcut,
   DrawingTool,
   EditorMode,
+  EquationItem,
   EraserBehavior,
   EraserConfig,
   HighlighterConfig,
@@ -32,9 +54,11 @@ import type {
   ShapeKind,
   Stroke,
   StrokePoint,
+  StickyNoteItem,
   StylusSettings,
   TapeConfig,
 } from '../types';
+import { FloatingEquationLayer } from './FloatingEquationLayer';
 import { StickerIcon } from './NoteThumbnail';
 
 export interface PageSheetHandle {
@@ -90,6 +114,21 @@ interface PageSheetProps {
   onDrawingStateChange: (isDrawing: boolean) => void;
   onToast: (msg: string) => void;
   onRegisterHandle: (pageId: string, handle: PageSheetHandle | null) => void;
+  editorZoom?: number;
+  selectedAttachmentId?: string | null;
+  onSelectAttachment?: (attId: string | null) => void;
+  onCropAttachment?: (pageIndex: number, att: AttachmentRef) => void;
+  onCopyAttachment?: (att: AttachmentRef) => void;
+  onCutAttachment?: (pageIndex: number, att: AttachmentRef) => void;
+  onDuplicateAttachment?: (pageIndex: number, att: AttachmentRef) => void;
+  onActiveTableChange?: (ctx: ActiveTableContext | null) => void;
+  onActiveLinkChange?: (anchor: HTMLAnchorElement | null) => void;
+  eyedropperActive?: boolean;
+  onEyedropperPick?: (hex: string) => void;
+  onCopyStrokes?: (strokes: Stroke[]) => void;
+  onCutStrokes?: (strokes: Stroke[]) => void;
+  onEditEquation?: (pageIndex: number, eq: EquationItem) => void;
+  onTypingSnapshot?: (pageId: string, prevHtml: string) => void;
 }
 
 function cloneStrokes(strokes: Stroke[]): Stroke[] {
@@ -135,6 +174,706 @@ function getTemplateStyle(tpl: PageTemplate, isLight: boolean): React.CSSPropert
   return undefined;
 }
 
+const STICKY_PALETTE = ['#F7E28C', '#FFD8B2', '#B5EAD7', '#C7CEEA', '#FFB7B2', '#FFFFFF'];
+
+function StickyNoteWidget({
+  st,
+  pageIndex,
+  noteId,
+  mode,
+  getContainerScale,
+  onUpdateNote,
+  onActivatePage,
+}: {
+  st: StickyNoteItem;
+  pageIndex: number;
+  noteId: string;
+  mode: EditorMode;
+  getContainerScale: () => { scale: number; width: number; height: number };
+  onUpdateNote: (id: string, updater: (prev: NoteItem) => NoteItem, opts?: { immediate?: boolean }) => void;
+  onActivatePage: (idx: number) => void;
+}) {
+  const [pos, setPos] = useState({ x: st.x, y: st.y });
+  const [size, setSize] = useState({ w: st.width ?? 200, h: st.height ?? 140 });
+  const [showPalette, setShowPalette] = useState(false);
+  const dragRef = useRef<{ isDragging: boolean; startX: number; startY: number; origX: number; origY: number }>({
+    isDragging: false,
+    startX: 0,
+    startY: 0,
+    origX: st.x,
+    origY: st.y,
+  });
+  const resizeRef = useRef<{ isResizing: boolean; startX: number; startY: number; origW: number; origH: number }>({
+    isResizing: false,
+    startX: 0,
+    startY: 0,
+    origW: st.width ?? 200,
+    origH: st.height ?? 140,
+  });
+
+  useEffect(() => {
+    setPos({ x: st.x, y: st.y });
+  }, [st.x, st.y]);
+
+  useEffect(() => {
+    setSize({ w: st.width ?? 200, h: st.height ?? 140 });
+  }, [st.width, st.height]);
+
+  const commitUpdate = (patch: Partial<StickyNoteItem>) => {
+    onUpdateNote(
+      noteId,
+      (prev) => ({
+        ...prev,
+        pages: prev.pages.map((p, i) =>
+          i === pageIndex
+            ? {
+                ...p,
+                stickyNotes: p.stickyNotes.map((x) => (x.id === st.id ? { ...x, ...patch } : x)),
+              }
+            : p,
+        ),
+      }),
+      { immediate: true },
+    );
+  };
+
+  const handleDragDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (mode === 'reading') return;
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    dragRef.current = {
+      isDragging: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: pos.x,
+      origY: pos.y,
+    };
+  };
+
+  const handleDragMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.isDragging) return;
+    e.stopPropagation();
+    const { scale, width: sheetW, height: sheetH } = getContainerScale();
+    const s = scale > 0 ? scale : 1;
+    const dx = (e.clientX - dragRef.current.startX) / s;
+    const dy = (e.clientY - dragRef.current.startY) / s;
+    const maxW = sheetW > 0 ? sheetW : 800;
+    const maxH = sheetH > 0 ? sheetH : 1000;
+    const newX = Math.max(0, Math.min(maxW - size.w, Math.round(dragRef.current.origX + dx)));
+    const newY = Math.max(0, Math.min(maxH - size.h, Math.round(dragRef.current.origY + dy)));
+    setPos({ x: newX, y: newY });
+  };
+
+  const handleDragUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!dragRef.current.isDragging) return;
+    dragRef.current.isDragging = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+    commitUpdate({ x: pos.x, y: pos.y });
+  };
+
+  const handleResizeDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (mode === 'reading') return;
+    e.stopPropagation();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+    resizeRef.current = {
+      isResizing: true,
+      startX: e.clientX,
+      startY: e.clientY,
+      origW: size.w,
+      origH: size.h,
+    };
+  };
+
+  const handleResizeMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizeRef.current.isResizing) return;
+    e.stopPropagation();
+    const { scale, width: sheetW, height: sheetH } = getContainerScale();
+    const s = scale > 0 ? scale : 1;
+    const dw = (e.clientX - resizeRef.current.startX) / s;
+    const dh = (e.clientY - resizeRef.current.startY) / s;
+    const maxW = sheetW > 0 ? sheetW : 800;
+    const maxH = sheetH > 0 ? sheetH : 1000;
+    const newW = Math.max(140, Math.min(maxW - pos.x, Math.round(resizeRef.current.origW + dw)));
+    const newH = Math.max(80, Math.min(maxH - pos.y, Math.round(resizeRef.current.origH + dh)));
+    setSize({ w: newW, h: newH });
+  };
+
+  const handleResizeUp = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!resizeRef.current.isResizing) return;
+    resizeRef.current.isResizing = false;
+    try {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    } catch {}
+    commitUpdate({ width: size.w, height: size.h });
+  };
+
+  return (
+    <div
+      style={{
+        left: `${pos.x}px`,
+        top: `${pos.y}px`,
+        width: `${size.w}px`,
+        height: `${size.h}px`,
+        backgroundColor: st.color || '#F7E28C',
+      }}
+      className="absolute z-20 rounded-xl p-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.35)] text-slate-900 flex flex-col gap-1 border border-black/10 select-none group transition-shadow hover:shadow-[0_16px_40px_rgba(0,0,0,0.45)]"
+    >
+      {/* Drag handle header bar */}
+      <div
+        onPointerDown={handleDragDown}
+        onPointerMove={handleDragMove}
+        onPointerUp={handleDragUp}
+        onPointerCancel={handleDragUp}
+        className="flex items-center justify-between pb-1 border-b border-black/10 cursor-grab active:cursor-grabbing touch-none select-none shrink-0"
+        title="Drag header to move sticky note"
+      >
+        <div className="flex items-center gap-1.5 opacity-70">
+          <GripHorizontal className="w-3.5 h-3.5" aria-hidden="true" />
+          <StickyNote className="w-3 h-3" aria-hidden="true" />
+          <span className="font-mono text-[10px] uppercase font-bold tracking-wider">Note</span>
+        </div>
+        {mode !== 'reading' && (
+          <div className="flex items-center gap-1">
+            <button
+              type="button"
+              aria-label="Change sticky note color"
+              onClick={(e) => {
+                e.stopPropagation();
+                setShowPalette((p) => !p);
+              }}
+              className="w-5 h-5 rounded-full flex items-center justify-center opacity-65 hover:opacity-100 hover:bg-black/10 transition-colors"
+            >
+              <Palette className="w-3 h-3 text-slate-800" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Delete sticky note"
+              onClick={(e) => {
+                e.stopPropagation();
+                onUpdateNote(
+                  noteId,
+                  (prev) => ({
+                    ...prev,
+                    pages: prev.pages.map((p, i) =>
+                      i === pageIndex
+                        ? { ...p, stickyNotes: p.stickyNotes.filter((x) => x.id !== st.id) }
+                        : p,
+                    ),
+                  }),
+                  { immediate: true },
+                );
+              }}
+              className="w-5 h-5 rounded-full flex items-center justify-center opacity-65 hover:opacity-100 hover:bg-black/10 transition-colors"
+            >
+              <X className="w-3 h-3" aria-hidden="true" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Color picker chips popup */}
+      {showPalette && mode !== 'reading' && (
+        <div className="flex items-center gap-1.5 p-1 bg-white/95 rounded-full shadow-md border border-black/15 shrink-0 z-30 animate-menu-in">
+          {STICKY_PALETTE.map((palHex) => (
+            <button
+              key={palHex}
+              type="button"
+              aria-label={`Color ${palHex}`}
+              onClick={(e) => {
+                e.stopPropagation();
+                commitUpdate({ color: palHex });
+                setShowPalette(false);
+              }}
+              className={`w-4 h-4 rounded-full border border-black/20 hover:scale-110 transition-transform ${
+                st.color === palHex ? 'ring-2 ring-slate-800' : ''
+              }`}
+              style={{ backgroundColor: palHex }}
+            />
+          ))}
+        </div>
+      )}
+
+      {/* Textarea */}
+      <textarea
+        readOnly={mode === 'reading'}
+        value={st.text}
+        onFocus={() => onActivatePage(pageIndex)}
+        onChange={(e) => {
+          const val = e.target.value;
+          onUpdateNote(noteId, (prev) => ({
+            ...prev,
+            pages: prev.pages.map((p, i) =>
+              i === pageIndex
+                ? {
+                    ...p,
+                    stickyNotes: p.stickyNotes.map((x) => (x.id === st.id ? { ...x, text: val } : x)),
+                  }
+                : p,
+            ),
+          }));
+        }}
+        onBlur={(e) => {
+          const val = e.target.value;
+          commitUpdate({ text: val });
+        }}
+        placeholder="Type note here..."
+        className="w-full flex-1 min-h-0 bg-transparent border-0 p-1 text-sm leading-snug font-sans resize-none focus:outline-none placeholder-slate-600/50"
+      />
+
+      {/* Bottom-right Corner Resize Handle */}
+      {mode !== 'reading' && (
+        <div
+          onPointerDown={handleResizeDown}
+          onPointerMove={handleResizeMove}
+          onPointerUp={handleResizeUp}
+          onPointerCancel={handleResizeUp}
+          title="Drag corner to resize sticky note"
+          aria-label="Resize sticky note"
+          className="absolute bottom-0 right-0 w-5 h-5 flex items-center justify-center cursor-se-resize touch-none select-none opacity-50 hover:opacity-100 text-slate-800"
+        >
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none" className="pointer-events-none">
+            <path d="M9 1L1 9M9 5L5 9M9 9H9.01" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />
+          </svg>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function FloatingAttachmentLayer({
+  att,
+  url,
+  idx,
+  totalCount,
+  pageIndex,
+  noteId,
+  mode,
+  selected,
+  audioElsRef,
+  pageStrokes,
+  getContainerScale,
+  onSelect,
+  onActivatePage,
+  onUpdateNote,
+  onAudioPlaybackUpdate,
+  onRemoveAttachment,
+  onCropAttachment,
+  onCopyAttachment,
+  onCutAttachment,
+  onDuplicateAttachment,
+  onReorderZ,
+}: {
+  att: AttachmentRef;
+  url: string | undefined;
+  idx: number;
+  totalCount: number;
+  pageIndex: number;
+  noteId: string;
+  mode: EditorMode;
+  selected: boolean;
+  audioElsRef: React.MutableRefObject<Map<string, HTMLAudioElement>>;
+  pageStrokes: Stroke[];
+  getContainerScale: () => { scale: number; width: number; height: number };
+  onSelect: (attId: string | null) => void;
+  onActivatePage: (idx: number) => void;
+  onUpdateNote: (id: string, updater: (prev: NoteItem) => NoteItem, opts?: { immediate?: boolean }) => void;
+  onAudioPlaybackUpdate: (attId: string | null, currentTimeMs: number) => void;
+  onRemoveAttachment: (pageIndex: number, attId: string) => void;
+  onCropAttachment?: (pageIndex: number, att: AttachmentRef) => void;
+  onCopyAttachment?: (att: AttachmentRef) => void;
+  onCutAttachment?: (pageIndex: number, att: AttachmentRef) => void;
+  onDuplicateAttachment?: (pageIndex: number, att: AttachmentRef) => void;
+  onReorderZ: (attId: string, dir: 'forward' | 'backward' | 'front' | 'back') => void;
+}) {
+  const defaultX = 48 + (idx % 4) * 28;
+  const defaultY = 96 + (idx % 5) * 32;
+  const isImage = att.kind === 'image' || att.kind === 'scan';
+  const isAudio = att.kind === 'audio' || att.kind === 'recording';
+  const [pos, setPos] = useState({ x: att.x ?? defaultX, y: att.y ?? defaultY });
+  const [size, setSize] = useState<{ w: number; h?: number }>({
+    w: att.width ?? (isImage ? 260 : 280),
+    h: att.height,
+  });
+  const dragRef = useRef<{ active: boolean; sx: number; sy: number; ox: number; oy: number }>({
+    active: false,
+    sx: 0,
+    sy: 0,
+    ox: att.x ?? defaultX,
+    oy: att.y ?? defaultY,
+  });
+  const resizeRef = useRef<{
+    active: boolean;
+    sx: number;
+    sy: number;
+    ow: number;
+    oh: number;
+    aspect: number;
+  }>({
+    active: false,
+    sx: 0,
+    sy: 0,
+    ow: att.width ?? 260,
+    oh: att.height ?? 180,
+    aspect: 1.4,
+  });
+  const rootElRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    setPos({ x: att.x ?? defaultX, y: att.y ?? defaultY });
+  }, [att.x, att.y, defaultX, defaultY]);
+
+  useEffect(() => {
+    setSize({ w: att.width ?? (isImage ? 260 : 280), h: att.height });
+  }, [att.width, att.height, isImage]);
+
+  const commitAtt = (patch: Partial<AttachmentRef>) => {
+    onUpdateNote(
+      noteId,
+      (prev) => ({
+        ...prev,
+        pages: prev.pages.map((p, i) =>
+          i === pageIndex
+            ? {
+                ...p,
+                attachments: p.attachments.map((a) => (a.id === att.id ? { ...a, ...patch } : a)),
+              }
+            : p,
+        ),
+      }),
+      { immediate: true },
+    );
+  };
+
+  const canInteract = mode !== 'reading';
+  const zIndex = att.zIndex ?? 12 + idx;
+
+  const startDrag = (e: React.PointerEvent) => {
+    if (!canInteract) return;
+    if ((e.target as HTMLElement).closest('button, a, audio')) return;
+    e.stopPropagation();
+    onActivatePage(pageIndex);
+    onSelect(att.id);
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    dragRef.current = { active: true, sx: e.clientX, sy: e.clientY, ox: pos.x, oy: pos.y };
+  };
+
+  const moveDrag = (e: React.PointerEvent) => {
+    if (!dragRef.current.active) return;
+    e.stopPropagation();
+    const { scale, width, height } = getContainerScale();
+    const dx = (e.clientX - dragRef.current.sx) / scale;
+    const dy = (e.clientY - dragRef.current.sy) / scale;
+    setPos({
+      x: Math.max(0, Math.min(Math.max(0, width - 64), Math.round(dragRef.current.ox + dx))),
+      y: Math.max(0, Math.min(Math.max(0, height - 48), Math.round(dragRef.current.oy + dy))),
+    });
+  };
+
+  const endDrag = (e: React.PointerEvent) => {
+    if (!dragRef.current.active) return;
+    dragRef.current.active = false;
+    e.stopPropagation();
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer
+    }
+    const { scale, width, height } = getContainerScale();
+    const dx = (e.clientX - dragRef.current.sx) / scale;
+    const dy = (e.clientY - dragRef.current.sy) / scale;
+    if (Math.abs(dx) > 1 || Math.abs(dy) > 1) {
+      commitAtt({
+        x: Math.max(0, Math.min(Math.max(0, width - 64), Math.round(dragRef.current.ox + dx))),
+        y: Math.max(0, Math.min(Math.max(0, height - 48), Math.round(dragRef.current.oy + dy))),
+      });
+    }
+  };
+
+  const startResize = (e: React.PointerEvent) => {
+    if (!canInteract) return;
+    e.stopPropagation();
+    const rect = rootElRef.current?.getBoundingClientRect();
+    const { scale } = getContainerScale();
+    const currentW = size.w;
+    const currentH = size.h ?? (rect ? Math.round(rect.height / scale) : 180);
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    resizeRef.current = {
+      active: true,
+      sx: e.clientX,
+      sy: e.clientY,
+      ow: currentW,
+      oh: currentH,
+      aspect: currentH > 0 ? currentW / currentH : 1.4,
+    };
+  };
+
+  const moveResize = (e: React.PointerEvent) => {
+    if (!resizeRef.current.active) return;
+    e.stopPropagation();
+    const { scale } = getContainerScale();
+    const dx = (e.clientX - resizeRef.current.sx) / scale;
+    const dy = (e.clientY - resizeRef.current.sy) / scale;
+    const nextW = Math.max(72, Math.min(920, Math.round(resizeRef.current.ow + dx)));
+    if (isImage) {
+      const nextH = e.shiftKey
+        ? Math.max(56, Math.round(resizeRef.current.oh + dy))
+        : Math.max(56, Math.round(nextW / resizeRef.current.aspect));
+      setSize({ w: nextW, h: nextH });
+    } else {
+      setSize({ w: nextW, h: undefined });
+    }
+  };
+
+  const endResize = (e: React.PointerEvent) => {
+    if (!resizeRef.current.active) return;
+    resizeRef.current.active = false;
+    e.stopPropagation();
+    try {
+      (e.currentTarget as HTMLElement).releasePointerCapture(e.pointerId);
+    } catch {
+      // Ignore synthetic pointer
+    }
+    commitAtt({ width: size.w, ...(isImage && size.h ? { height: size.h } : {}) });
+  };
+
+  return (
+    <div
+      ref={rootElRef}
+      data-attachment-id={att.id}
+      style={{
+        left: pos.x,
+        top: pos.y,
+        width: size.w,
+        ...(isImage && size.h ? { height: size.h } : {}),
+        zIndex: selected ? Math.max(zIndex, 28) : zIndex,
+        transform: att.rotation ? `rotate(${att.rotation}deg)` : undefined,
+      }}
+      onPointerDown={startDrag}
+      onPointerMove={moveDrag}
+      onPointerUp={endDrag}
+      onPointerCancel={endDrag}
+      onClick={(e) => {
+        if (!canInteract) return;
+        e.stopPropagation();
+        onSelect(att.id);
+      }}
+      className={`absolute select-none touch-none ${
+        canInteract ? 'cursor-move' : 'pointer-events-auto'
+      } ${
+        isImage
+          ? 'bg-transparent'
+          : 'rounded-2xl bg-dark-surface-container/88 backdrop-blur-xl px-3 py-2 shadow-lg ring-1 ring-white/12'
+      } ${selected && canInteract ? 'ring-2 ring-ink-blue rounded-sm' : ''}`}
+    >
+      {/* Android / Samsung Notes-style Floating Selection Action Pill */}
+      {selected && canInteract && (
+        <div
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute -top-11 left-0 flex items-center gap-0.5 px-1.5 py-1 rounded-full bg-dark-surface-container/95 backdrop-blur-2xl border border-white/15 shadow-[0_10px_28px_rgba(0,0,0,0.55)] z-40 whitespace-nowrap animate-menu-in"
+        >
+          {onCutAttachment && (
+            <button
+              type="button"
+              title="Cut"
+              aria-label="Cut attachment"
+              onClick={() => onCutAttachment(pageIndex, att)}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+            >
+              <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+          {onCopyAttachment && (
+            <button
+              type="button"
+              title="Copy"
+              aria-label="Copy attachment"
+              onClick={() => onCopyAttachment(att)}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+            >
+              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+          {onDuplicateAttachment && (
+            <button
+              type="button"
+              title="Duplicate"
+              aria-label="Duplicate attachment"
+              onClick={() => onDuplicateAttachment(pageIndex, att)}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+            >
+              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+          {isImage && onCropAttachment && (
+            <button
+              type="button"
+              title="Crop image"
+              aria-label="Crop attachment"
+              onClick={() => onCropAttachment(pageIndex, att)}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-ink-blue hover:bg-white/12"
+            >
+              <Crop className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+          {totalCount > 1 && (
+            <>
+              <span className="w-px h-4 bg-white/15 mx-0.5" aria-hidden="true" />
+              <button
+                type="button"
+                title="Bring to front"
+                aria-label="Bring to front"
+                onClick={() => onReorderZ(att.id, 'front')}
+                className="w-6 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+              >
+                <ChevronsUp className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                title="Bring forward"
+                aria-label="Bring forward"
+                onClick={() => onReorderZ(att.id, 'forward')}
+                className="w-6 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+              >
+                <ArrowUp className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                title="Send backward"
+                aria-label="Send backward"
+                onClick={() => onReorderZ(att.id, 'backward')}
+                className="w-6 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+              >
+                <ArrowDown className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                title="Send to back"
+                aria-label="Send to back"
+                onClick={() => onReorderZ(att.id, 'back')}
+                className="w-6 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+              >
+                <ChevronsDown className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </>
+          )}
+          <span className="w-px h-4 bg-white/15 mx-0.5" aria-hidden="true" />
+          <button
+            type="button"
+            title="Delete"
+            aria-label={`Remove ${att.name}`}
+            onClick={() => {
+              onSelect(null);
+              onRemoveAttachment(pageIndex, att.id);
+            }}
+            className="w-7 h-7 rounded-full flex items-center justify-center text-ink-red hover:bg-ink-red/15"
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Borderless Image / Scan content */}
+      {isImage && url && (
+        <img
+          src={url}
+          alt={att.name}
+          draggable={false}
+          className="w-full h-full object-contain block pointer-events-none"
+        />
+      )}
+
+      {/* Compact Audio pill */}
+      {isAudio && (
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="font-label text-label-md text-dark-primary truncate flex items-center gap-1.5">
+              <Mic className="w-3.5 h-3.5 text-ink-blue shrink-0" aria-hidden="true" />
+              {att.name}
+            </span>
+          </div>
+          {url && (
+            <audio
+              ref={(el) => {
+                if (el) audioElsRef.current.set(att.id, el);
+                else audioElsRef.current.delete(att.id);
+              }}
+              controls
+              preload="metadata"
+              src={url}
+              onPlay={(e) => onAudioPlaybackUpdate(att.id, e.currentTarget.currentTime * 1000)}
+              onTimeUpdate={(e) => {
+                if (!e.currentTarget.paused) {
+                  onAudioPlaybackUpdate(att.id, e.currentTarget.currentTime * 1000);
+                }
+              }}
+              onSeeked={(e) => {
+                if (!e.currentTarget.paused) {
+                  onAudioPlaybackUpdate(att.id, e.currentTarget.currentTime * 1000);
+                }
+              }}
+              onPause={() => onAudioPlaybackUpdate(null, 0)}
+              onEnded={() => onAudioPlaybackUpdate(null, 0)}
+              className="w-full h-8"
+            />
+          )}
+          <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-dark-on-surface-variant">
+            <span>{typeof att.durationMs === 'number' ? formatDurationMs(att.durationMs) : 'Audio'}</span>
+            {(() => {
+              const syncedCount = countSyncedStrokesForRecording(pageStrokes, att.id);
+              if (syncedCount === 0) return null;
+              return (
+                <span className="px-1.5 py-0.5 rounded-full bg-ink-blue/20 text-ink-blue font-label text-[10px]">
+                  {syncedCount} synced
+                </span>
+              );
+            })()}
+          </div>
+        </div>
+      )}
+
+      {/* Compact PDF pill */}
+      {att.kind === 'pdf' && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="font-label text-label-md text-dark-primary truncate flex items-center gap-1.5">
+            <FileText className="w-3.5 h-3.5 text-ink-red shrink-0" aria-hidden="true" />
+            {att.name}
+          </span>
+          {url && (
+            <a
+              href={url}
+              download={att.name}
+              onClick={(e) => e.stopPropagation()}
+              className="font-label text-[11px] text-ink-blue underline shrink-0"
+            >
+              {Math.round(att.size / 1024)} KB
+            </a>
+          )}
+        </div>
+      )}
+
+      {/* Subtle corner resize handle when selected */}
+      {selected && canInteract && (
+        <button
+          type="button"
+          aria-label="Resize attachment"
+          onPointerDown={startResize}
+          onPointerMove={moveResize}
+          onPointerUp={endResize}
+          onPointerCancel={endResize}
+          className="absolute -bottom-2.5 -right-2.5 w-5 h-5 rounded-full bg-ink-blue border-2 border-white shadow-md cursor-nwse-resize touch-none"
+        />
+      )}
+    </div>
+  );
+}
+
 function PageSheetInner({
   note,
   page,
@@ -175,13 +914,33 @@ function PageSheetInner({
   onDrawingStateChange,
   onToast,
   onRegisterHandle,
+  editorZoom = 1,
+  selectedAttachmentId = null,
+  onSelectAttachment,
+  onCropAttachment,
+  onCopyAttachment,
+  onCutAttachment,
+  onDuplicateAttachment,
+  onActiveTableChange,
+  onActiveLinkChange,
+  eyedropperActive = false,
+  onEyedropperPick,
+  onCopyStrokes,
+  onCutStrokes,
+  onEditEquation,
+  onTypingSnapshot,
 }: PageSheetProps) {
   const sheetRef = useRef<HTMLElement | null>(null);
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const liveCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const pdfVectorCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const typingRef = useRef<HTMLDivElement | null>(null);
   const audioElsRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const logicalSizeRef = useRef<{ width: number; height: number }>({ width: 800, height: 1000 });
+  const [pdfVisible, setPdfVisible] = useState(false);
+  const [pdfVectorReady, setPdfVectorReady] = useState(false);
+  const [lassoBounds, setLassoBounds] = useState<{ minX: number; minY: number; maxX: number; maxY: number; count: number } | null>(null);
+  const [selectedEqId, setSelectedEqId] = useState<string | null>(null);
 
   const inputMgrRef = useRef(new StylusInputManager());
   const rendererRef = useRef(new StrokeRenderer());
@@ -367,7 +1126,7 @@ function PageSheetInner({
     if (!live) return;
 
     const onTouchStart = (ev: TouchEvent) => {
-      if (mode !== 'stylus' || canvasLocked) return;
+      if (mode !== 'stylus') return;
       for (let i = 0; i < ev.touches.length; i++) {
         if (isStylusTouch(ev.touches[i])) {
           ev.preventDefault();
@@ -377,7 +1136,7 @@ function PageSheetInner({
     };
 
     const onTouchMove = (ev: TouchEvent) => {
-      if (mode !== 'stylus' || canvasLocked) return;
+      if (mode !== 'stylus') return;
       if (activePenPointerIdRef.current !== null) {
         ev.preventDefault();
         return;
@@ -396,7 +1155,23 @@ function PageSheetInner({
       live.removeEventListener('touchstart', onTouchStart);
       live.removeEventListener('touchmove', onTouchMove);
     };
-  }, [canvasLocked, mode]);
+  }, [mode]);
+
+  // Report active table context when selection moves inside the editable sheet
+  useEffect(() => {
+    if (!onActiveTableChange || mode !== 'typing') return;
+    const handleSelection = () => {
+      const el = typingRef.current;
+      if (!el) return;
+      const sel = window.getSelection();
+      if (!sel || !sel.anchorNode || !el.contains(sel.anchorNode)) {
+        return;
+      }
+      onActiveTableChange(findEnclosingTableCell(sel.anchorNode));
+    };
+    document.addEventListener('selectionchange', handleSelection);
+    return () => document.removeEventListener('selectionchange', handleSelection);
+  }, [mode, onActiveTableChange]);
 
   // Sync external stroke changes (e.g., page reset or reload) without disturbing active strokes
   useEffect(() => {
@@ -457,6 +1232,61 @@ function PageSheetInner({
     };
   }, [flushOverlayNow, note.scrollDirection, page.id, redrawCommitted]);
 
+  // Gate vector PDF rendering to sheets near the viewport
+  useEffect(() => {
+    if (!page.pdfSourceBlobId || !page.pdfPageNumber) return;
+    const el = sheetRef.current;
+    if (!el) return;
+    if (typeof IntersectionObserver === 'undefined') {
+      setPdfVisible(true);
+      return;
+    }
+    const io = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setPdfVisible(true);
+        } else {
+          setPdfVisible(false);
+        }
+      },
+      { rootMargin: '400px' },
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, [page.pdfPageNumber, page.pdfSourceBlobId]);
+
+  // Reset vector fade-in whenever the underlying PDF source or page changes
+  useEffect(() => {
+    setPdfVectorReady(false);
+  }, [page.pdfPageNumber, page.pdfSourceBlobId]);
+
+  // Re-render lossless vector PDF page at exact screen DPI × current editorZoom
+  useEffect(() => {
+    const sourceId = page.pdfSourceBlobId;
+    const pageNum = page.pdfPageNumber;
+    if (!pdfVisible || !sourceId || !pageNum) return;
+
+    let disposed = false;
+    let activeHandle: ReturnType<typeof renderPdfPageVector> | null = null;
+    const timer = window.setTimeout(() => {
+      const sheet = sheetRef.current;
+      const canvas = pdfVectorCanvasRef.current;
+      if (!sheet || !canvas || disposed) return;
+      const cssW = Math.max(120, sheet.offsetWidth || Math.round(sheet.getBoundingClientRect().width));
+      const cssH = Math.max(120, sheet.offsetHeight || Math.round(sheet.getBoundingClientRect().height));
+      activeHandle = renderPdfPageVector(sourceId, pageNum, canvas, cssW, cssH, editorZoom);
+      void activeHandle.promise.then((ok) => {
+        if (!disposed && ok) setPdfVectorReady(true);
+      });
+    }, 90);
+
+    return () => {
+      disposed = true;
+      window.clearTimeout(timer);
+      activeHandle?.cancel();
+    };
+  }, [editorZoom, note.pageOrientation, note.pageSize, page.pdfPageNumber, page.pdfSourceBlobId, pdfVisible]);
+
   const commitStrokes = useCallback(
     (nextStrokes: Stroke[]) => {
       strokesRef.current = nextStrokes;
@@ -470,15 +1300,22 @@ function PageSheetInner({
   );
 
   const pushUndoSnapshot = useCallback(() => {
-    undoStackRef.current.push(cloneStrokes(strokesRef.current));
-    if (undoStackRef.current.length > 60) undoStackRef.current.shift();
+    undoStackRef.current = pushHistorySnapshot(
+      undoStackRef.current,
+      cloneStrokes(strokesRef.current),
+      MAX_UNDO_HISTORY,
+    );
     redoStackRef.current = [];
   }, []);
 
   const handleUndo = useCallback(() => {
     const prev = undoStackRef.current.pop();
     if (!prev) return;
-    redoStackRef.current.push(cloneStrokes(strokesRef.current));
+    redoStackRef.current = pushHistorySnapshot(
+      redoStackRef.current,
+      cloneStrokes(strokesRef.current),
+      MAX_UNDO_HISTORY,
+    );
     commitStrokes(prev);
     redrawCommitted();
     scheduleOverlayRedraw();
@@ -487,7 +1324,11 @@ function PageSheetInner({
   const handleRedo = useCallback(() => {
     const next = redoStackRef.current.pop();
     if (!next) return;
-    undoStackRef.current.push(cloneStrokes(strokesRef.current));
+    undoStackRef.current = pushHistorySnapshot(
+      undoStackRef.current,
+      cloneStrokes(strokesRef.current),
+      MAX_UNDO_HISTORY,
+    );
     commitStrokes(next);
     redrawCommitted();
     scheduleOverlayRedraw();
@@ -498,11 +1339,98 @@ function PageSheetInner({
     pushUndoSnapshot();
     const filtered = strokesRef.current.filter((s) => !selectedIdsRef.current.has(s.id));
     selectedIdsRef.current.clear();
+    setLassoBounds(null);
     commitStrokes(filtered);
     redrawCommitted();
     scheduleOverlayRedraw();
     return true;
   }, [commitStrokes, pushUndoSnapshot, redrawCommitted, scheduleOverlayRedraw]);
+
+  const syncLassoBounds = useCallback(() => {
+    if (selectedIdsRef.current.size === 0) {
+      setLassoBounds(null);
+      return;
+    }
+    const b = getSelectionBounds(strokesRef.current, selectedIdsRef.current);
+    setLassoBounds(b ? { ...b, count: selectedIdsRef.current.size } : null);
+  }, []);
+
+  const handleReorderAttachmentZ = useCallback(
+    (attId: string, dir: 'forward' | 'backward' | 'front' | 'back') => {
+      onUpdateNote(
+        note.id,
+        (prev) => ({
+          ...prev,
+          pages: prev.pages.map((p, i) => {
+            if (i !== pageIndex) return p;
+            const list = p.attachments.map((a, idx) => ({
+              att: a,
+              z: a.zIndex ?? 12 + idx,
+            }));
+            const target = list.find((item) => item.att.id === attId);
+            if (!target) return p;
+            const zs = list.map((item) => item.z);
+            const maxZ = Math.max(...zs, 12);
+            const minZ = Math.min(...zs, 12);
+            if (dir === 'front') target.z = maxZ + 1;
+            else if (dir === 'back') target.z = Math.max(1, minZ - 1);
+            else if (dir === 'forward') target.z = target.z + 2;
+            else target.z = Math.max(1, target.z - 2);
+            return {
+              ...p,
+              attachments: list.map((item) => ({ ...item.att, zIndex: item.z })),
+            };
+          }),
+        }),
+        { immediate: true },
+      );
+    },
+    [note.id, onUpdateNote, pageIndex],
+  );
+
+  const samplePageColorAtClientPoint = useCallback(
+    (clientX: number, clientY: number): string | null => {
+      const sheet = sheetRef.current;
+      if (!sheet) return null;
+      const rect = sheet.getBoundingClientRect();
+      const relX = clientX - rect.left;
+      const relY = clientY - rect.top;
+      const normX = relX / Math.max(1, rect.width);
+      const normY = relY / Math.max(1, rect.height);
+      const off = document.createElement('canvas');
+      off.width = Math.max(1, Math.round(rect.width));
+      off.height = Math.max(1, Math.round(rect.height));
+      const ctx = off.getContext('2d');
+      if (!ctx) return null;
+      // Fill base page background color
+      const bgStyle = window.getComputedStyle(sheet).backgroundColor;
+      ctx.fillStyle = bgStyle || '#1C1B1B';
+      ctx.fillRect(0, 0, off.width, off.height);
+      try {
+        if (pdfVectorCanvasRef.current && pdfVectorReady) {
+          ctx.drawImage(pdfVectorCanvasRef.current, 0, 0, off.width, off.height);
+        }
+        // Draw visible image attachments
+        const imgs = sheet.querySelectorAll<HTMLImageElement>('img');
+        imgs.forEach((img) => {
+          if (!img.complete || img.naturalWidth === 0) return;
+          const ir = img.getBoundingClientRect();
+          ctx.drawImage(img, ir.left - rect.left, ir.top - rect.top, ir.width, ir.height);
+        });
+        if (committedCanvasRef.current) {
+          ctx.drawImage(committedCanvasRef.current, 0, 0, off.width, off.height);
+        }
+        const px = Math.min(off.width - 1, Math.max(0, Math.round(normX * off.width)));
+        const py = Math.min(off.height - 1, Math.max(0, Math.round(normY * off.height)));
+        const [r, g, b] = ctx.getImageData(px, py, 1, 1).data;
+        const toHex = (n: number) => n.toString(16).padStart(2, '0').toUpperCase();
+        return `#${toHex(r)}${toHex(g)}${toHex(b)}`;
+      } catch {
+        return null;
+      }
+    },
+    [pdfVectorReady],
+  );
 
   const saveTypingHtml = useCallback(
     (immediate = false) => {
@@ -510,6 +1438,7 @@ function PageSheetInner({
       if (!el) return;
       const html = el.innerHTML;
       if (html === page.html) return;
+      onTypingSnapshot?.(page.id, page.html);
       onUpdateNote(
         note.id,
         (prev) => ({
@@ -520,7 +1449,7 @@ function PageSheetInner({
         immediate ? { immediate: true } : undefined,
       );
     },
-    [note.id, onUpdateNote, page.html, page.id, pageIndex],
+    [note.id, onTypingSnapshot, onUpdateNote, page.html, page.id, pageIndex],
   );
 
   useEffect(() => {
@@ -648,10 +1577,12 @@ function PageSheetInner({
   );
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    if (mode !== 'stylus' || canvasLocked || !inkLayerVisible) return;
+    // Canvas Lock strictly locks zoom & scroll — stylus drawing ALWAYS stays enabled!
+    if (mode !== 'stylus' || !inkLayerVisible) return;
     const canvas = liveCanvasRef.current;
     if (!canvas) return;
     onActivatePage(pageIndex);
+    if (selectedAttachmentId && onSelectAttachment) onSelectAttachment(null);
 
     const isPen = e.pointerType === 'pen';
     const isTouch = e.pointerType === 'touch';
@@ -669,9 +1600,9 @@ function PageSheetInner({
     const allowFingerDraw = note.fingerDrawing && stylusSettings.fingerDrawing;
 
     // Dedicated Finger-Scroll path: when stylus is active OR finger drawing is disabled,
-    // single-finger drags smoothly scroll the page while S Pen ALWAYS writes with zero hijacking.
+    // single-finger drags smoothly scroll the page (unless canvasLocked pins scroll/zoom).
     if (isTouch && (!allowFingerDraw || activePenPointerIdRef.current !== null)) {
-      if (activePenPointerIdRef.current !== null) return;
+      if (activePenPointerIdRef.current !== null || canvasLocked) return;
       // Ignore very large palm contacts silently
       const contactSize = Math.max(e.width || 0, e.height || 0);
       if (contactSize > 65) return;
@@ -832,6 +1763,7 @@ function PageSheetInner({
         }
       }
       selectedIdsRef.current.clear();
+      setLassoBounds(null);
       lassoPathRef.current = [{ x: pt.x, y: pt.y }];
       isDrawingRef.current = true;
       onDrawingStateChange(true);
@@ -943,10 +1875,9 @@ function PageSheetInner({
       return;
     }
 
-    const bounds =
-      isDrawingRef.current && cachedBoundsRef.current
-        ? cachedBoundsRef.current
-        : canvas.getBoundingClientRect();
+    // Always read fresh DOM bounds so zooming/panning never warps strokes or shapes
+    const bounds = canvas.getBoundingClientRect();
+    cachedBoundsRef.current = bounds;
 
     const phase = isDrawingRef.current ? 'move' : 'hover';
     const bundle = inputMgrRef.current.normalizeEvent(
@@ -963,9 +1894,35 @@ function PageSheetInner({
     const hoverShortcut = lastPt?.activeButtonId
       ? resolveButtonShortcut(lastPt.activeButtonId, stylusSettings)
       : 'none';
+
+    // React dynamically when the S Pen / stylus side button is pressed mid-stroke
+    if (
+      isDrawingRef.current &&
+      e.pointerType === 'pen' &&
+      hoverShortcut === 'eraser' &&
+      !eraserActiveRef.current &&
+      activeStrokeRef.current &&
+      activeStrokeRef.current.points.length <= 4
+    ) {
+      activeStrokeRef.current = null;
+      buttonToolOverrideRef.current = 'eraser';
+      eraserActiveRef.current = true;
+      eraserDirtyRef.current = false;
+      if (lastPt) {
+        eraserCursorRef.current = { x: lastPt.x, y: lastPt.y };
+        eraseAtPoint(lastPt.x, lastPt.y);
+      }
+      scheduleOverlayRedraw();
+      return;
+    }
+
     const effectiveTool =
       buttonToolOverrideRef.current ??
-      (!isDrawingRef.current && hoverShortcut === 'eraser' ? 'eraser' : drawingTool);
+      (!isDrawingRef.current && hoverShortcut !== 'none' && hoverShortcut !== 'undo' && hoverShortcut !== 'toggle-mode'
+        ? hoverShortcut === 'brush' || hoverShortcut === 'pen'
+          ? 'pen'
+          : hoverShortcut
+        : drawingTool);
 
     // Keep eraser pointer ring synced at ALL times (hover AND drag)
     if (lastPt && (effectiveTool === 'eraser' || eraserActiveRef.current)) {
@@ -1155,6 +2112,7 @@ function PageSheetInner({
         dragModeRef.current = 'none';
         lastDragPtRef.current = null;
         commitStrokes([...strokesRef.current]);
+        syncLassoBounds();
         redrawCommitted();
         scheduleOverlayRedraw();
         return;
@@ -1168,6 +2126,7 @@ function PageSheetInner({
           }
         }
         selectedIdsRef.current = hits;
+        syncLassoBounds();
         if (hits.size > 0) onToast(`Selected ${hits.size} stroke(s) — drag to move`);
       }
       lassoPathRef.current = [];
@@ -1247,9 +2206,8 @@ function PageSheetInner({
   );
   const coverPal = COVER_PALETTES[note.cover.palette] ?? COVER_PALETTES.cobalt;
 
-  // Always lock browser touch scrolling on the active stylus overlay so Android WebView
-  // NEVER steals S Pen vertical strokes; single-finger drags are cleanly forwarded to scroll.
-  const stylusInteractive = mode === 'stylus' && !canvasLocked;
+  // Canvas Lock only locks zoom & scroll — stylus drawing ALWAYS stays active in stylus mode!
+  const stylusInteractive = mode === 'stylus';
 
   return (
     <article
@@ -1282,7 +2240,7 @@ function PageSheetInner({
           seekAndPlayAudio(syncedHit.audioRecordingId, syncedHit.audioTimeMs);
         }
       }}
-      className={`w-full relative rounded-xl ${bgMeta.bgClass} ${bgMeta.textClass} border overflow-hidden ${
+      className={`w-full relative rounded-xl ${bgMeta.bgClass} ${bgMeta.textClass} border overflow-visible ${
         layoutMetrics.cssAspectRatio ? 'min-h-[320px]' : 'min-h-[680px] sm:min-h-[760px]'
       } shadow-md transition-[border-color] duration-150 ${
         isActive ? 'border-dark-outline-variant/80' : 'border-dark-outline-variant/45'
@@ -1291,19 +2249,30 @@ function PageSheetInner({
       }`}
       style={{
         ...templateStyle,
-        contain: 'layout paint',
-        ...(layoutMetrics.cssAspectRatio ? { aspectRatio: layoutMetrics.cssAspectRatio } : {}),
+        ...(layoutMetrics.cssAspectRatio ? { minHeight: 'min(100%, 520px)', aspectRatio: layoutMetrics.cssAspectRatio } : {}),
       }}
     >
-      {/* Imported PDF Page Backdrop (annotatable with Stylus & Typing layers above) */}
-      {pdfBgUrl && (
-        <img
-          src={pdfBgUrl}
-          alt={`Imported ${page.label}`}
-          draggable={false}
-          className="pointer-events-none select-none absolute inset-0 w-full h-full object-contain bg-white z-0"
-        />
-      )}
+      {/* Clipped Backdrop Container so PDF & Template stay rounded without clipping tall text/equations */}
+      <div className="pointer-events-none absolute inset-0 rounded-xl overflow-hidden z-0">
+        {/* Imported PDF Page Backdrop (lossless PNG instant paint + zoom-adaptive vector PDF canvas) */}
+        {pdfBgUrl && (
+          <img
+            src={pdfBgUrl}
+            alt={`Imported ${page.label}`}
+            draggable={false}
+            className="pointer-events-none select-none absolute inset-0 w-full h-full object-contain bg-white"
+          />
+        )}
+        {page.pdfSourceBlobId && page.pdfPageNumber && (
+          <canvas
+            ref={pdfVectorCanvasRef}
+            aria-hidden="true"
+            className={`pointer-events-none select-none absolute inset-0 w-full h-full object-contain transition-opacity duration-200 ${
+              pdfVectorReady ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        )}
+      </div>
 
       {/* Optional Cover Banner on Page 1 */}
       {note.cover.enabled && pageIndex === 0 && (
@@ -1320,49 +2289,12 @@ function PageSheetInner({
         </div>
       )}
 
-      {/* Title Bar on Page 1 (subtle compact page label on subsequent pages) */}
-      <div className="relative z-20 flex items-center justify-between gap-gutter-md px-gutter-xl pt-gutter-lg pb-gutter-xs pointer-events-auto">
-        {pageIndex === 0 ? (
-          <input
-            type="text"
-            aria-label="Document title"
-            readOnly={mode === 'reading'}
-            value={note.title}
-            onChange={(e) =>
-              onUpdateNote(note.id, (prev) => ({ ...prev, title: e.target.value }))
-            }
-            onBlur={(e) =>
-              onUpdateNote(note.id, (prev) => ({ ...prev, title: e.target.value }), {
-                immediate: true,
-              })
-            }
-            className="flex-1 bg-transparent border-0 p-0 font-mono text-mono-sm opacity-70 focus:opacity-100 focus:outline-none truncate"
-          />
-        ) : (
-          <span className="font-mono text-label-md opacity-45 truncate">
-            {note.title} · {page.label}
-          </span>
-        )}
-        <div className="flex items-center gap-gutter-sm shrink-0">
-          {pageIndex === 0 && (
-            <span className="font-mono text-label-md opacity-50 tabular-nums">
-              {saveStatus === 'saving' ? 'Saving' : 'Saved'}
-            </span>
-          )}
-          {mode !== 'reading' && pageIndex === 0 && (
-            <button
-              type="button"
-              aria-label="Add new page"
-              title="Add new page"
-              onClick={onAddPage}
-              className="h-7 px-gutter-sm rounded-full bg-dark-surface-container-highest/70 hover:bg-dark-surface-container-highest border border-dark-outline-variant/50 text-dark-primary flex items-center gap-1 transition-colors"
-            >
-              <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-              <span className="font-label text-label-sm">Page</span>
-            </button>
-          )}
+      {/* Clean page indicator when multi-page document (title is separated in top header) */}
+      {totalPages > 1 && (
+        <div className="absolute top-3.5 right-4 z-20 pointer-events-none select-none px-2.5 py-0.5 rounded-full bg-black/25 text-white/50 font-mono text-[11px] backdrop-blur-xs">
+          Page {pageIndex + 1} of {totalPages}
         </div>
-      </div>
+      )}
 
       {/* Layer 1: Rich-Text Typing Sheet */}
       <div
@@ -1379,187 +2311,165 @@ function PageSheetInner({
             const next = target.getAttribute('data-checked') === 'true' ? 'false' : 'true';
             target.setAttribute('data-checked', next);
             saveTypingHtml(true);
+            return;
           }
+          const anchor = target.closest('a') as HTMLAnchorElement | null;
+          if (anchor) {
+            if (mode === 'typing' && onActiveLinkChange) {
+              e.preventDefault();
+              onActiveLinkChange(anchor);
+              return;
+            }
+            if (mode === 'reading') {
+              const safe = sanitizeHrefUrl(anchor.getAttribute('href') ?? '');
+              if (!safe) e.preventDefault();
+              else anchor.setAttribute('href', safe);
+            }
+          } else if (onActiveLinkChange) {
+            onActiveLinkChange(null);
+          }
+          if (onSelectAttachment) onSelectAttachment(null);
+          setSelectedEqId(null);
         }}
         style={{
           fontFamily,
           fontSize: `${fontSize}px`,
           lineHeight,
         }}
-        className="editor-sheet relative z-0 px-gutter-xl py-gutter-md pb-16 max-w-prose flex flex-col gap-gutter-md min-h-[520px] [&_h1]:font-headline [&_h1]:text-headline-lg [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:font-headline [&_h2]:text-headline-md [&_h2]:font-semibold [&_h2]:mt-3 [&_h2]:mb-1 [&_h3]:font-headline [&_h3]:text-title-md [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li[data-checked]]:list-none [&_li[data-checked]]:-ml-5 [&_li[data-checked]]:cursor-pointer [&_li[data-checked=true]]:before:content-['☑_'] [&_li[data-checked=false]]:before:content-['☐_'] [&_table]:w-full [&_table]:border-collapse [&_th]:border [&_th]:border-dark-outline-variant/60 [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_td]:border [&_td]:border-dark-outline-variant/60 [&_td]:px-3 [&_td]:py-1.5 [&_a]:text-ink-blue [&_a]:underline"
+        className="editor-sheet relative z-0 px-gutter-md sm:px-gutter-xl py-gutter-md pb-16 max-w-full flex flex-col gap-gutter-md min-h-[520px] [&_h1]:font-headline [&_h1]:text-headline-lg [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:font-headline [&_h2]:text-headline-md [&_h2]:font-semibold [&_h2]:mt-3 [&_h2]:mb-1 [&_h3]:font-headline [&_h3]:text-title-md [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li[data-checked]]:list-none [&_li[data-checked]]:-ml-5 [&_li[data-checked]]:cursor-pointer [&_li[data-checked=true]]:before:content-['☑_'] [&_li[data-checked=false]]:before:content-['☐_'] [&_table]:w-full [&_table]:border-collapse [&_table]:overflow-x-auto [&_th]:border [&_th]:border-dark-outline-variant/60 [&_th]:bg-white/5 [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_td]:border [&_td]:border-dark-outline-variant/60 [&_td]:px-3 [&_td]:py-1.5 [&_a]:text-ink-blue [&_a]:underline [&_a]:cursor-pointer"
       />
 
-      {/* IndexedDB Attachments Rendered Inline */}
-      {page.attachments.length > 0 && (
-        <div className="relative z-20 px-gutter-xl pb-12 flex flex-wrap gap-gutter-md">
-          {page.attachments.map((att) => {
-            const url = attachmentUrls.get(att.id);
-            return (
-              <div
-                key={att.id}
-                className="rounded-lg bg-dark-surface-container/80 border border-dark-outline-variant/60 p-gutter-sm flex flex-col gap-gutter-xs max-w-xs"
-              >
-                <div className="flex items-center justify-between gap-gutter-sm">
-                  <span className="font-label text-label-md text-dark-primary truncate flex items-center gap-1">
-                    {att.kind === 'pdf' && (
-                      <FileText className="w-3.5 h-3.5 text-ink-red" aria-hidden="true" />
-                    )}
-                    {(att.kind === 'audio' || att.kind === 'recording') && (
-                      <Mic className="w-3.5 h-3.5 text-ink-blue" aria-hidden="true" />
-                    )}
-                    {att.name}
-                  </span>
-                  {mode !== 'reading' && (
-                    <button
-                      type="button"
-                      aria-label={`Remove ${att.name}`}
-                      onClick={() => onRemoveAttachment(pageIndex, att.id)}
-                      className="text-dark-on-surface-variant hover:text-ink-red"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                    </button>
-                  )}
-                </div>
-                {url && (att.kind === 'image' || att.kind === 'scan') && (
-                  <img
-                    src={url}
-                    alt={att.name}
-                    className="rounded-sm max-h-56 object-contain"
-                  />
-                )}
-                {url && (att.kind === 'audio' || att.kind === 'recording') && (
-                  <div className="flex flex-col gap-1.5">
-                    <audio
-                      ref={(el) => {
-                        if (el) audioElsRef.current.set(att.id, el);
-                        else audioElsRef.current.delete(att.id);
-                      }}
-                      controls
-                      preload="metadata"
-                      src={url}
-                      onPlay={(e) =>
-                        onAudioPlaybackUpdate(att.id, e.currentTarget.currentTime * 1000)
-                      }
-                      onTimeUpdate={(e) => {
-                        if (!e.currentTarget.paused) {
-                          onAudioPlaybackUpdate(att.id, e.currentTarget.currentTime * 1000);
-                        }
-                      }}
-                      onSeeked={(e) => {
-                        if (!e.currentTarget.paused) {
-                          onAudioPlaybackUpdate(att.id, e.currentTarget.currentTime * 1000);
-                        }
-                      }}
-                      onPause={() => onAudioPlaybackUpdate(null, 0)}
-                      onEnded={() => onAudioPlaybackUpdate(null, 0)}
-                      className="w-60 h-8"
-                    />
-                    <div className="flex items-center justify-between gap-2 text-[11px] font-mono text-dark-on-surface-variant">
-                      <span>
-                        {typeof att.durationMs === 'number' ? formatDurationMs(att.durationMs) : 'Audio'}
-                      </span>
-                      {(() => {
-                        const syncedCount = countSyncedStrokesForRecording(page.strokes, att.id);
-                        if (syncedCount === 0) return null;
-                        return (
-                          <span className="px-1.5 py-0.5 rounded-full bg-ink-blue/20 text-ink-blue font-label text-[10px]">
-                            {syncedCount} synced {syncedCount === 1 ? 'stroke' : 'strokes'}
-                          </span>
-                        );
-                      })()}
-                    </div>
-                  </div>
-                )}
-                {url && att.kind === 'pdf' && (
-                  <a
-                    href={url}
-                    download={att.name}
-                    className="font-label text-label-md text-ink-blue underline"
-                  >
-                    Download PDF ({Math.round(att.size / 1024)} KB)
-                  </a>
-                )}
-              </div>
-            );
-          })}
-        </div>
-      )}
+      {/* Borderless Floating Attachment Layers (drag, resize, crop, z-order, cut/copy/delete) */}
+      {page.attachments.map((att, attIdx) => (
+        <FloatingAttachmentLayer
+          key={att.id}
+          att={att}
+          url={attachmentUrls.get(att.id)}
+          idx={attIdx}
+          totalCount={page.attachments.length}
+          pageIndex={pageIndex}
+          noteId={note.id}
+          mode={mode}
+          selected={selectedAttachmentId === att.id}
+          audioElsRef={audioElsRef}
+          pageStrokes={page.strokes}
+          getContainerScale={() => {
+            const el = sheetRef.current;
+            if (!el) return { scale: 1, width: 800, height: 1000 };
+            const rect = el.getBoundingClientRect();
+            const scale = el.offsetWidth > 0 ? rect.width / el.offsetWidth : 1;
+            return {
+              scale: scale > 0 ? scale : 1,
+              width: el.offsetWidth || 800,
+              height: el.offsetHeight || 1000,
+            };
+          }}
+          onSelect={(id) => onSelectAttachment?.(id)}
+          onActivatePage={onActivatePage}
+          onUpdateNote={onUpdateNote}
+          onAudioPlaybackUpdate={onAudioPlaybackUpdate}
+          onRemoveAttachment={onRemoveAttachment}
+          onCropAttachment={onCropAttachment}
+          onCopyAttachment={onCopyAttachment}
+          onCutAttachment={onCutAttachment}
+          onDuplicateAttachment={onDuplicateAttachment}
+          onReorderZ={handleReorderAttachmentZ}
+        />
+      ))}
 
-      {/* Interactive Sticky Notes */}
-      {page.stickyNotes.map((st) => (
-        <div
-          key={st.id}
-          style={{ left: st.x, top: st.y, backgroundColor: st.color }}
-          className="absolute z-20 w-48 rounded-md p-gutter-sm shadow-xl text-light-on-surface flex flex-col gap-1"
-        >
-          <div className="flex items-center justify-between">
-            <StickyNote className="w-3.5 h-3.5 opacity-65" aria-hidden="true" />
-            {mode !== 'reading' && (
-              <button
-                type="button"
-                aria-label="Delete sticky note"
-                onClick={() =>
-                  onUpdateNote(
-                    note.id,
-                    (prev) => ({
-                      ...prev,
-                      pages: prev.pages.map((p, i) =>
-                        i === pageIndex
-                          ? { ...p, stickyNotes: p.stickyNotes.filter((x) => x.id !== st.id) }
-                          : p,
-                      ),
-                    }),
-                    { immediate: true },
-                  )
-                }
-                className="opacity-65 hover:opacity-100"
-              >
-                <X className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
-            )}
-          </div>
-          <textarea
-            readOnly={mode === 'reading'}
-            value={st.text}
-            onFocus={() => onActivatePage(pageIndex)}
-            onChange={(e) =>
-              onUpdateNote(note.id, (prev) => ({
+      {/* Draggable & Editable KaTeX LaTeX Equations */}
+      {(page.equations ?? []).map((eq) => (
+        <FloatingEquationLayer
+          key={eq.id}
+          eq={eq}
+          mode={mode}
+          selected={selectedEqId === eq.id}
+          sheetRef={sheetRef}
+          editorZoom={editorZoom}
+          onSelect={() => {
+            onActivatePage(pageIndex);
+            setSelectedEqId(eq.id);
+            if (onSelectAttachment) onSelectAttachment(null);
+          }}
+          onMove={(x, y, immediate) =>
+            onUpdateNote(
+              note.id,
+              (prev) => ({
                 ...prev,
                 pages: prev.pages.map((p, i) =>
                   i === pageIndex
                     ? {
                         ...p,
-                        stickyNotes: p.stickyNotes.map((x) =>
-                          x.id === st.id ? { ...x, text: e.target.value } : x,
+                        equations: (p.equations ?? []).map((item) =>
+                          item.id === eq.id ? { ...item, x, y } : item,
                         ),
                       }
                     : p,
                 ),
-              }))
-            }
-            onBlur={(e) =>
-              onUpdateNote(
-                note.id,
-                (prev) => ({
-                  ...prev,
-                  pages: prev.pages.map((p, i) =>
-                    i === pageIndex
-                      ? {
-                          ...p,
-                          stickyNotes: p.stickyNotes.map((x) =>
-                            x.id === st.id ? { ...x, text: e.target.value } : x,
-                          ),
-                        }
-                      : p,
-                  ),
-                }),
-                { immediate: true },
-              )
-            }
-            rows={3}
-            className="w-full bg-transparent border-0 p-0 text-body-md resize-none focus:outline-none"
-          />
-        </div>
+              }),
+              immediate ? { immediate: true } : undefined,
+            )
+          }
+          onResizeFont={(nextSize) =>
+            onUpdateNote(
+              note.id,
+              (prev) => ({
+                ...prev,
+                pages: prev.pages.map((p, i) =>
+                  i === pageIndex
+                    ? {
+                        ...p,
+                        equations: (p.equations ?? []).map((item) =>
+                          item.id === eq.id ? { ...item, fontSize: nextSize } : item,
+                        ),
+                      }
+                    : p,
+                ),
+              }),
+              { immediate: true },
+            )
+          }
+          onEdit={() => onEditEquation?.(pageIndex, eq)}
+          onDelete={() => {
+            setSelectedEqId(null);
+            onUpdateNote(
+              note.id,
+              (prev) => ({
+                ...prev,
+                pages: prev.pages.map((p, i) =>
+                  i === pageIndex
+                    ? { ...p, equations: (p.equations ?? []).filter((item) => item.id !== eq.id) }
+                    : p,
+                ),
+              }),
+              { immediate: true },
+            );
+          }}
+        />
+      ))}
+
+      {/* Interactive Sticky Notes (Movable & Resizable) */}
+      {page.stickyNotes.map((st) => (
+        <StickyNoteWidget
+          key={st.id}
+          st={st}
+          pageIndex={pageIndex}
+          noteId={note.id}
+          mode={mode}
+          getContainerScale={() => {
+            const el = sheetRef.current;
+            if (!el) return { scale: 1, width: 800, height: 1000 };
+            const rect = el.getBoundingClientRect();
+            const scale = el.offsetWidth > 0 ? rect.width / el.offsetWidth : 1;
+            return {
+              scale: scale > 0 ? scale : 1,
+              width: el.offsetWidth || 800,
+              height: el.offsetHeight || 1000,
+            };
+          }}
+          onUpdateNote={onUpdateNote}
+          onActivatePage={onActivatePage}
+        />
       ))}
 
       {/* Editable Floating Text Boxes */}
@@ -1573,7 +2483,7 @@ function PageSheetInner({
             <div className="flex justify-end">
               <button
                 type="button"
-                aria-label="Delete text box"
+                aria-label="Remove text box"
                 onClick={() =>
                   onUpdateNote(
                     note.id,
@@ -1641,7 +2551,7 @@ function PageSheetInner({
       {/* Layer 2A: Committed Stylus Ink Canvas (zero redraws while writing!) */}
       <canvas
         ref={committedCanvasRef}
-        className={`pointer-events-none absolute inset-0 w-full h-full z-10 ${
+        className={`pointer-events-none absolute inset-0 w-full h-full z-10 rounded-xl ${
           inkLayerVisible ? 'opacity-100' : 'opacity-0'
         }`}
       />
@@ -1650,7 +2560,11 @@ function PageSheetInner({
       <canvas
         ref={liveCanvasRef}
         onContextMenu={(e) => e.preventDefault()}
-        onPointerDown={handlePointerDown}
+        onAuxClick={(e) => e.preventDefault()}
+        onPointerDown={(e) => {
+          setSelectedEqId(null);
+          handlePointerDown(e);
+        }}
         onPointerMove={handlePointerMove}
         onPointerUp={(e) => finishPointer(e.pointerId, e.pointerType, false)}
         onPointerCancel={(e) => finishPointer(e.pointerId, e.pointerType, true)}
@@ -1669,6 +2583,111 @@ function PageSheetInner({
             : 'pointer-events-none'
         }`}
       />
+
+      {/* Lasso Selection Action Pill */}
+      {lassoBounds && mode === 'stylus' && drawingTool === 'lasso' && (
+        <div
+          style={{
+            left: Math.max(8, lassoBounds.minX),
+            top: Math.max(8, lassoBounds.minY - 46),
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={(e) => e.stopPropagation()}
+          className="absolute z-40 flex items-center gap-0.5 px-2 py-1 rounded-full bg-dark-surface-container/95 backdrop-blur-2xl border border-white/15 shadow-[0_10px_28px_rgba(0,0,0,0.55)] whitespace-nowrap animate-menu-in"
+        >
+          <span className="font-mono text-[10px] text-dark-on-surface-variant px-1">
+            {lassoBounds.count}
+          </span>
+          {onCutStrokes && (
+            <button
+              type="button"
+              aria-label="Cut selected strokes"
+              onClick={() => {
+                const sel = strokesRef.current.filter((s) => selectedIdsRef.current.has(s.id));
+                onCutStrokes(sel);
+                deleteSelectedStrokes();
+              }}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+            >
+              <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+          {onCopyStrokes && (
+            <button
+              type="button"
+              aria-label="Copy selected strokes"
+              onClick={() => {
+                const sel = strokesRef.current.filter((s) => selectedIdsRef.current.has(s.id));
+                onCopyStrokes(sel);
+                onToast(`Copied ${sel.length} stroke(s)`);
+              }}
+              className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+            >
+              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="Duplicate selected strokes"
+            onClick={() => {
+              pushUndoSnapshot();
+              const dup = strokesRef.current
+                .filter((s) => selectedIdsRef.current.has(s.id))
+                .map((s) => ({
+                  ...s,
+                  id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                  points: s.points.map((pt) => ({ ...pt, x: pt.x + 18, y: pt.y + 18 })),
+                }));
+              selectedIdsRef.current = new Set(dup.map((d) => d.id));
+              commitStrokes([...strokesRef.current, ...dup]);
+              redrawCommitted();
+              syncLassoBounds();
+              scheduleOverlayRedraw();
+            }}
+            className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+          >
+            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Delete selected strokes"
+            onClick={() => {
+              deleteSelectedStrokes();
+              onToast('Deleted selected strokes');
+            }}
+            className="w-7 h-7 rounded-full flex items-center justify-center text-ink-red hover:bg-ink-red/15"
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Clear selection"
+            onClick={() => {
+              selectedIdsRef.current.clear();
+              setLassoBounds(null);
+              scheduleOverlayRedraw();
+            }}
+            className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:bg-white/12"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* In-App Canvas Eyedropper Sampling Overlay */}
+      {eyedropperActive && (
+        <div
+          role="button"
+          tabIndex={0}
+          aria-label="Tap anywhere on page to sample color"
+          onClick={(e) => {
+            e.stopPropagation();
+            const picked = samplePageColorAtClientPoint(e.clientX, e.clientY);
+            if (picked && onEyedropperPick) onEyedropperPick(picked);
+          }}
+          className="absolute inset-0 z-50 cursor-crosshair bg-black/5"
+        />
+      )}
 
       {/* Minimal Samsung Notes-style Page Counter (bottom-right) */}
       <span

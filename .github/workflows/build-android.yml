@@ -111,6 +111,11 @@ jobs:
       - name: Install dependencies
         run: npm install --legacy-peer-deps --no-audit --no-fund
 
+      - name: Type-check & unit test
+        run: |
+          npm run lint
+          npx --yes tsx --test src/utils/pageGeometry.test.ts src/engine/stylus/stylusButtons.test.ts src/engine/stylus/touchGestureManager.test.ts src/engine/audio/voiceRecorder.test.ts src/utils/colorAndSecurity.test.ts src/utils/history.test.ts
+
       - name: Build web bundle and sync Android project
         run: npm run android:sync
 
@@ -151,14 +156,14 @@ jobs:
             echo "::error::Built APK not found or empty at $APK_SRC"
             exit 1
           fi
-          cp "$APK_SRC" NoteAndStylus.apk
-          ls -lh NoteAndStylus.apk
+          cp "$APK_SRC" SilverNote.apk
+          ls -lh SilverNote.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: NoteAndStylus-debug-apk
-          path: NoteAndStylus.apk
+          name: SilverNote-apk
+          path: SilverNote.apk
           if-no-files-found: error
           retention-days: 30
 
@@ -176,16 +181,16 @@ jobs:
 
           if [ "${GITHUB_REF_TYPE:-branch}" = "tag" ]; then
             TAG="$GITHUB_REF_NAME"
-            TITLE="Note & Stylus ${GITHUB_REF_NAME}"
-            ASSET_NAME="NoteAndStylus-${GITHUB_REF_NAME}.apk"
+            TITLE="Silver Note ${GITHUB_REF_NAME}"
+            ASSET_NAME="SilverNote-${GITHUB_REF_NAME}.apk"
           else
             TAG="latest"
-            TITLE="Note & Stylus — Latest Android Build (#${BUILD_NUM})"
-            ASSET_NAME="NoteAndStylus.apk"
+            TITLE="Silver Note — Latest Android Build (#${BUILD_NUM})"
+            ASSET_NAME="SilverNote.apk"
           fi
 
-          if [ "$ASSET_NAME" != "NoteAndStylus.apk" ]; then
-            cp NoteAndStylus.apk "$ASSET_NAME"
+          if [ "$ASSET_NAME" != "SilverNote.apk" ]; then
+            cp SilverNote.apk "$ASSET_NAME"
           fi
 
           if [ "${SIGN_MODE:-debug}" = "release" ]; then

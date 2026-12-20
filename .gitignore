@@ -20,3 +20,6 @@ android/.idea/
 *.jks
 *.keystore
 
+# Local test & browser verification artifacts
+.playwright-cli/
+.playwright-verify/

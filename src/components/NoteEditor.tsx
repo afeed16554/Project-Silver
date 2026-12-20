@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlignCenter,
   AlignLeft,
@@ -9,6 +9,8 @@ import {
   BookOpen,
   CheckSquare,
   ChevronDown,
+  Columns2,
+  ExternalLink,
   EyeOff,
   FileStack,
   Italic,
@@ -25,11 +27,14 @@ import {
   Pause,
   PenLine,
   PenTool,
+  Pipette,
   Play,
   Plus,
   Redo2,
+  Rows2,
   Shapes,
   Share2,
+  Shield,
   Sigma,
   Square,
   Superscript,
@@ -45,6 +50,7 @@ import {
 import {
   deleteAttachmentFromDB,
   getAllAttachmentsForNote,
+  getAttachmentFromDB,
   saveAttachmentToDB,
 } from '../db/database';
 import {
@@ -58,22 +64,40 @@ import {
   type PdfDeliveryOutcome,
 } from '../engine/export/exportManager';
 import { importPdfFileAsPages } from '../engine/import/pdfImporter';
-import { TouchGestureManager, type GestureState } from '../engine/stylus/TouchGestureManager';
+import { TouchGestureManager } from '../engine/stylus/TouchGestureManager';
 import { stripHtmlToExcerpt } from '../store/useWorkspaceStore';
 import {
   clampEditorZoom,
+  computeZoomAnchoredScroll,
   EDITOR_ZOOM_STEP,
   MAX_EDITOR_ZOOM,
   MIN_EDITOR_ZOOM,
   replaceColorSwatchSlot,
+  resolveZoomBaseWidth,
   stepEditorZoom,
 } from '../utils/pageGeometry';
+import {
+  sanitizeHrefUrl,
+  DEFAULT_NOTE_LOCK_POLICY,
+  type NoteLockPolicy,
+} from '../utils/noteSecurity';
+import {
+  addTableColumn,
+  addTableRow,
+  deleteTable,
+  deleteTableColumn,
+  deleteTableRow,
+  toggleTableHeaderRow,
+  type ActiveTableContext,
+} from '../utils/tableDom';
 import type {
+  AttachmentCrop,
   AttachmentKind,
   AttachmentRef,
   CoverConfig,
   DrawingTool,
   EditorMode,
+  EquationItem,
   EraserConfig,
   FolderItem,
   HighlighterConfig,
@@ -90,11 +114,24 @@ import type {
   ScrollDirection,
   ShapeKind,
   StickyNoteItem,
+  Stroke,
   StylusSettings,
   TapeConfig,
   TextBoxItem,
 } from '../types';
 import { AmbientBackdrop } from './AmbientBackdrop';
+import { EquationModal } from './EquationModal';
+import { ImageCropModal } from './ImageCropModal';
+import { LockSecurityModal } from './NoteLockModal';
+import { PdfImportModal } from './PdfImportModal';
+import { useOneHandMode } from '../hooks/useOneHandMode';
+import {
+  clampFontSizePx,
+  MAX_FONT_SIZE_PX,
+  MAX_UNDO_HISTORY,
+  MIN_FONT_SIZE_PX,
+  pushHistorySnapshot,
+} from '../utils/history';
 import {
   AttachMenuPopover,
   ColourSwitchPopover,
@@ -117,13 +154,13 @@ import {
   LassoSelectIcon,
   MaskingTapeIcon,
   PenStyleIcon,
-  TextColorBarIcon,
 } from './ToolIcons';
 
 interface NoteEditorProps {
   note: NoteItem;
   folders: FolderItem[];
   stylusSettings: StylusSettings;
+  lockPolicy?: NoteLockPolicy;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error';
   onUpdateNote: (
     noteId: string,
@@ -131,6 +168,7 @@ interface NoteEditorProps {
     options?: { immediate?: boolean },
   ) => void;
   onUpdateStylusSettings: (patch: Partial<StylusSettings>) => void;
+  onUpdateLockPolicy?: (policy: NoteLockPolicy) => void;
   onDeleteNote: (noteId: string) => void;
   onBack: () => void;
   onOpenStylusSettings: (tab?: 'settings' | 'diagnostics') => void;
@@ -309,9 +347,11 @@ export function NoteEditor({
   note,
   folders,
   stylusSettings,
+  lockPolicy = DEFAULT_NOTE_LOCK_POLICY,
   saveStatus,
   onUpdateNote,
   onUpdateStylusSettings,
+  onUpdateLockPolicy,
   onDeleteNote,
   onBack,
   onOpenStylusSettings,
@@ -361,6 +401,12 @@ export function NoteEditor({
   const [inkLayerVisible, setInkLayerVisible] = useState(initialPrefs.inkLayerVisible);
   const [headingIdx, setHeadingIdx] = useState(2);
   const [sizeIdx, setSizeIdx] = useState(initialPrefs.sizeIdx);
+  const [fontSizePx, setFontSizePx] = useState<number>(
+    clampFontSizePx(initialPrefs.fontSizePx ?? FONT_SIZES[initialPrefs.sizeIdx] ?? 15),
+  );
+  const [fontSizeInput, setFontSizeInput] = useState<string>(
+    String(clampFontSizePx(initialPrefs.fontSizePx ?? FONT_SIZES[initialPrefs.sizeIdx] ?? 15)),
+  );
   const [fontIdx, setFontIdx] = useState(initialPrefs.fontIdx);
   const [spacingIdx, setSpacingIdx] = useState(initialPrefs.spacingIdx);
   const [alignMode, setAlignMode] = useState<'left' | 'center' | 'right'>(initialPrefs.alignMode);
@@ -368,6 +414,7 @@ export function NoteEditor({
   const [toolbarSwatches, setToolbarSwatches] = useState<string[]>(
     initialPrefs.toolbarSwatches ?? DEFAULT_TOOLBAR_SWATCHES,
   );
+  const [activeColorSlot, setActiveColorSlot] = useState<number>(0);
   const [typingSwatches, setTypingSwatches] = useState<string[]>(
     initialPrefs.typingSwatches ?? DEFAULT_TYPING_SWATCHES,
   );
@@ -376,6 +423,27 @@ export function NoteEditor({
     initialPrefs.typingHighlightColor ?? '#F7E28C',
   );
   const [typingColorTarget, setTypingColorTarget] = useState<'text' | 'highlight'>('text');
+  const [pdfModalProgress, setPdfModalProgress] = useState<{
+    active: boolean;
+    fileName: string;
+    currentPage: number;
+    totalPages: number;
+  } | null>(null);
+  const [selectedAttachmentId, setSelectedAttachmentId] = useState<string | null>(null);
+  const [attachmentClipboard, setAttachmentClipboard] = useState<AttachmentRef | null>(null);
+  const [strokeClipboard, setStrokeClipboard] = useState<Stroke[] | null>(null);
+  const [cropTarget, setCropTarget] = useState<{ pageIndex: number; att: AttachmentRef } | null>(null);
+  const [activeTableCtx, setActiveTableCtx] = useState<ActiveTableContext | null>(null);
+  const [activeLinkEl, setActiveLinkEl] = useState<HTMLAnchorElement | null>(null);
+  const [eyedropperActive, setEyedropperActive] = useState(false);
+  const [lockSecurityOpen, setLockSecurityOpen] = useState(false);
+  const [showTypingStyleRow, setShowTypingStyleRow] = useState(true);
+  const [equationModalState, setEquationModalState] = useState<{
+    open: boolean;
+    pageIndex: number;
+    equation: EquationItem | null;
+  }>({ open: false, pageIndex: 0, equation: null });
+  const { useThumbDock, isLandscapeMobile } = useOneHandMode();
 
   // Re-hydrate editor preferences when switching to a different note, and persist changes reliably
   const hydratedNoteIdRef = useRef<string>(note.id);
@@ -404,6 +472,9 @@ export function NoteEditor({
     setCanvasLocked(p.canvasLocked);
     setInkLayerVisible(p.inkLayerVisible);
     setSizeIdx(p.sizeIdx);
+    const nextPx = clampFontSizePx(p.fontSizePx ?? FONT_SIZES[p.sizeIdx] ?? 15);
+    setFontSizePx(nextPx);
+    setFontSizeInput(String(nextPx));
     setFontIdx(p.fontIdx);
     setSpacingIdx(p.spacingIdx);
     setAlignMode(p.alignMode);
@@ -412,7 +483,6 @@ export function NoteEditor({
     setTypingSwatches(p.typingSwatches ?? DEFAULT_TYPING_SWATCHES);
     setTypingColor(p.typingColor ?? '#FFFFFF');
     setTypingHighlightColor(p.typingHighlightColor ?? '#F7E28C');
-    setGesture({ scale: p.zoom ?? 1, translateX: 0, translateY: 0 });
   }, [note]);
 
   useEffect(() => {
@@ -436,6 +506,7 @@ export function NoteEditor({
       eraserConfig,
       fontIdx,
       sizeIdx,
+      fontSizePx,
       spacingIdx,
       alignMode,
       inkLayerVisible,
@@ -473,6 +544,7 @@ export function NoteEditor({
     eraserConfig,
     fontIdx,
     sizeIdx,
+    fontSizePx,
     spacingIdx,
     alignMode,
     inkLayerVisible,
@@ -544,13 +616,17 @@ export function NoteEditor({
   const [attachmentUrls, setAttachmentUrls] = useState<Map<string, string>>(new Map());
 
   // Zoom & gesture transform
-  const [gesture, setGesture] = useState<GestureState>({
-    scale: initialPrefs.zoom ?? 1,
-    translateX: 0,
-    translateY: 0,
-  });
   const gestureMgrRef = useRef(new TouchGestureManager());
   const zoomContentRef = useRef<HTMLDivElement | null>(null);
+  const editorZoomRef = useRef<number>(editorZoom);
+  editorZoomRef.current = editorZoom;
+  const pendingZoomAnchorRef = useRef<{
+    oldScale: number;
+    newScale: number;
+    focalViewportX?: number;
+    focalViewportY?: number;
+  } | null>(null);
+  const [viewportInnerWidth, setViewportInnerWidth] = useState<number>(896);
   const [zoomContentSize, setZoomContentSize] = useState<{ width: number; height: number }>({
     width: 0,
     height: 0,
@@ -664,11 +740,30 @@ export function NoteEditor({
     }
   }, [getActiveTypingEl]);
 
-  const applyEditorZoom = useCallback((nextScale: number) => {
-    const clamped = clampEditorZoom(nextScale);
-    setEditorZoom(clamped);
-    setGesture({ scale: clamped, translateX: 0, translateY: 0 });
-  }, []);
+  const applyEditorZoom = useCallback(
+    (nextScale: number, focalClientPoint?: { clientX: number; clientY: number }) => {
+      const clamped = clampEditorZoom(nextScale);
+      const oldScale = editorZoomRef.current;
+      if (Math.abs(clamped - oldScale) > 0.001) {
+        const scroller = scrollViewportRef.current;
+        if (scroller) {
+          const rect = scroller.getBoundingClientRect();
+          pendingZoomAnchorRef.current = {
+            oldScale,
+            newScale: clamped,
+            focalViewportX: focalClientPoint
+              ? focalClientPoint.clientX - rect.left
+              : scroller.clientWidth / 2,
+            focalViewportY: focalClientPoint
+              ? focalClientPoint.clientY - rect.top
+              : scroller.clientHeight / 2,
+          };
+        }
+      }
+      setEditorZoom(clamped);
+    },
+    [],
+  );
 
   const handleBackClick = useCallback(() => {
     flushAllTypingHtml();
@@ -698,11 +793,16 @@ export function NoteEditor({
     isDrawingRef.current = drawing;
   }, []);
 
-  // Measure unscaled page layout width/height so CSS zoom expands scrollable bounds without clipping
+  // Measure available viewport width AND unscaled page layout width/height so CSS zoom adapts cleanly across resizes without clipping
   useEffect(() => {
     const el = zoomContentRef.current;
-    if (!el) return;
+    const scroller = scrollViewportRef.current;
+    if (!el || !scroller) return;
     const measure = () => {
+      const cs = window.getComputedStyle(scroller);
+      const padX = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+      const availW = Math.max(240, Math.round(scroller.clientWidth - padX));
+      setViewportInnerWidth((prev) => (Math.abs(prev - availW) < 2 ? prev : availW));
       const w = el.offsetWidth;
       const h = el.offsetHeight;
       if (w > 0 && h > 0) {
@@ -714,8 +814,141 @@ export function NoteEditor({
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    ro.observe(scroller);
     return () => ro.disconnect();
-  }, [note.pages.length, note.scrollDirection, note.pageOrientation, note.pageSize]);
+  }, [note.pages.length, note.scrollDirection, note.pageOrientation, note.pageSize, useThumbDock, isLandscapeMobile]);
+
+  const isHorizontalPages = note.scrollDirection === 'horizontal';
+  const zoomMaxCapPx =
+    note.scrollDirection === 'two-page' || (note.pageOrientation ?? 'vertical') === 'horizontal'
+      ? 1152
+      : 896;
+  const effectiveZoomBaseWidth = isHorizontalPages
+    ? zoomContentSize.width
+    : resolveZoomBaseWidth(viewportInnerWidth, zoomMaxCapPx);
+
+  // Preserve focal viewport coordinates synchronously when editorZoom changes
+  useLayoutEffect(() => {
+    const pending = pendingZoomAnchorRef.current;
+    const scroller = scrollViewportRef.current;
+    if (!pending || !scroller) return;
+    pendingZoomAnchorRef.current = null;
+    const cs = window.getComputedStyle(scroller);
+    const padLeft = parseFloat(cs.paddingLeft) || 0;
+    const padRight = parseFloat(cs.paddingRight) || 0;
+    const padTop = parseFloat(cs.paddingTop) || 0;
+    const anchored = computeZoomAnchoredScroll({
+      oldScale: pending.oldScale,
+      newScale: pending.newScale,
+      scrollLeft: scroller.scrollLeft,
+      scrollTop: scroller.scrollTop,
+      viewportClientWidth: scroller.clientWidth,
+      viewportClientHeight: scroller.clientHeight,
+      unscaledContentWidth: Math.max(240, effectiveZoomBaseWidth || scroller.clientWidth - padLeft - padRight),
+      padLeft,
+      padRight,
+      padTop,
+      focalViewportX: pending.focalViewportX,
+      focalViewportY: pending.focalViewportY,
+    });
+    scroller.scrollLeft = anchored.scrollLeft;
+    scroller.scrollTop = anchored.scrollTop;
+  }, [editorZoom, effectiveZoomBaseWidth]);
+
+  // Native non-passive wheel & 2-finger pinch listeners so browser native zoom never hijacks Ctrl+Wheel or pinch
+  useEffect(() => {
+    const scroller = scrollViewportRef.current;
+    if (!scroller) return;
+
+    const hasStylusTouch = (list: TouchList) => {
+      for (let i = 0; i < list.length; i++) {
+        if ((list[i] as Touch & { touchType?: string }).touchType === 'stylus') return true;
+      }
+      return false;
+    };
+
+    const onNativeWheel = (ev: WheelEvent) => {
+      if (canvasLocked) {
+        ev.preventDefault();
+        return;
+      }
+      if ((ev.ctrlKey || ev.metaKey) && Math.abs(ev.deltaY) > 0) {
+        ev.preventDefault();
+        applyEditorZoom(
+          editorZoomRef.current + (ev.deltaY < 0 ? EDITOR_ZOOM_STEP : -EDITOR_ZOOM_STEP),
+          { clientX: ev.clientX, clientY: ev.clientY },
+        );
+      }
+    };
+
+    const onNativeTouchStart = (ev: TouchEvent) => {
+      if (hasStylusTouch(ev.touches)) return;
+      if (ev.touches.length >= 2) {
+        ev.preventDefault();
+        pullProgressRef.current = 0;
+        setPullProgress(0);
+        if (!canvasLocked && ev.touches.length === 2) {
+          const [t0, t1] = [ev.touches[0], ev.touches[1]];
+          gestureMgrRef.current.beginTwoFinger(
+            t0.clientX,
+            t0.clientY,
+            t1.clientX,
+            t1.clientY,
+            editorZoomRef.current,
+          );
+        }
+      }
+    };
+
+    const onNativeTouchMove = (ev: TouchEvent) => {
+      if (ev.touches.length < 2 || hasStylusTouch(ev.touches)) return;
+      ev.preventDefault();
+      if (canvasLocked || ev.touches.length !== 2) return;
+      const [t0, t1] = [ev.touches[0], ev.touches[1]];
+      if (!gestureMgrRef.current.isPinching()) {
+        gestureMgrRef.current.beginTwoFinger(
+          t0.clientX,
+          t0.clientY,
+          t1.clientX,
+          t1.clientY,
+          editorZoomRef.current,
+        );
+        return;
+      }
+      const upd = gestureMgrRef.current.updateTwoFinger(
+        t0.clientX,
+        t0.clientY,
+        t1.clientX,
+        t1.clientY,
+        { scale: editorZoomRef.current, translateX: 0, translateY: 0 },
+      );
+      if (!upd) return;
+      if (Math.abs(upd.dx) > 0.1) scroller.scrollLeft -= upd.dx;
+      if (Math.abs(upd.dy) > 0.1) scroller.scrollTop -= upd.dy;
+      if (Math.abs(upd.scale - editorZoomRef.current) >= 0.005) {
+        applyEditorZoom(upd.scale, { clientX: upd.centerX, clientY: upd.centerY });
+      }
+    };
+
+    const onNativeTouchEnd = (ev: TouchEvent) => {
+      if (ev.touches.length < 2) {
+        gestureMgrRef.current.endTwoFinger();
+      }
+    };
+
+    scroller.addEventListener('wheel', onNativeWheel, { passive: false });
+    scroller.addEventListener('touchstart', onNativeTouchStart, { passive: false });
+    scroller.addEventListener('touchmove', onNativeTouchMove, { passive: false });
+    scroller.addEventListener('touchend', onNativeTouchEnd, { passive: true });
+    scroller.addEventListener('touchcancel', onNativeTouchEnd, { passive: true });
+    return () => {
+      scroller.removeEventListener('wheel', onNativeWheel);
+      scroller.removeEventListener('touchstart', onNativeTouchStart);
+      scroller.removeEventListener('touchmove', onNativeTouchMove);
+      scroller.removeEventListener('touchend', onNativeTouchEnd);
+      scroller.removeEventListener('touchcancel', onNativeTouchEnd);
+    };
+  }, [applyEditorZoom, canvasLocked]);
 
   // Track visible page locally while scrolling (never churn IndexedDB on scroll!)
   useEffect(() => {
@@ -780,6 +1013,74 @@ export function NoteEditor({
     };
   }, [note.id, totalAttachmentCount]);
 
+  // Unified 15-step undo/redo history for Typing Mode (per page)
+  const typingUndoRef = useRef<Map<string, string[]>>(new Map());
+  const typingRedoRef = useRef<Map<string, string[]>>(new Map());
+  const lastTypingSnapTimeRef = useRef<Map<string, number>>(new Map());
+
+  const recordTypingSnapshot = useCallback((pageId: string, prevHtml: string, force = false) => {
+    const now = Date.now();
+    const lastTs = lastTypingSnapTimeRef.current.get(pageId) ?? 0;
+    const currentStack = typingUndoRef.current.get(pageId) ?? [];
+    if (!force && now - lastTs < 450 && currentStack.length > 0) return;
+    if (currentStack[currentStack.length - 1] === prevHtml) return;
+    typingUndoRef.current.set(pageId, pushHistorySnapshot(currentStack, prevHtml, MAX_UNDO_HISTORY));
+    typingRedoRef.current.set(pageId, []);
+    lastTypingSnapTimeRef.current.set(pageId, now);
+  }, []);
+
+  const handleTypingUndo = useCallback(() => {
+    const pageId = activePageIdRef.current;
+    const pageIdx = activePageIdxRef.current;
+    const el = getActiveTypingEl();
+    const currentHtml = el ? el.innerHTML : (note.pages[pageIdx]?.html ?? '');
+    const undoStack = typingUndoRef.current.get(pageId) ?? [];
+    if (undoStack.length === 0) {
+      onToast('Nothing to undo');
+      return;
+    }
+    const prevHtml = undoStack[undoStack.length - 1];
+    typingUndoRef.current.set(pageId, undoStack.slice(0, -1));
+    const redoStack = typingRedoRef.current.get(pageId) ?? [];
+    typingRedoRef.current.set(pageId, pushHistorySnapshot(redoStack, currentHtml, MAX_UNDO_HISTORY));
+    if (el) el.innerHTML = prevHtml;
+    onUpdateNote(
+      note.id,
+      (prev) => ({
+        ...prev,
+        excerpt: pageIdx === 0 ? stripHtmlToExcerpt(prevHtml) : prev.excerpt,
+        pages: prev.pages.map((p) => (p.id === pageId ? { ...p, html: prevHtml } : p)),
+      }),
+      { immediate: true },
+    );
+  }, [getActiveTypingEl, note.id, note.pages, onToast, onUpdateNote]);
+
+  const handleTypingRedo = useCallback(() => {
+    const pageId = activePageIdRef.current;
+    const pageIdx = activePageIdxRef.current;
+    const el = getActiveTypingEl();
+    const currentHtml = el ? el.innerHTML : (note.pages[pageIdx]?.html ?? '');
+    const redoStack = typingRedoRef.current.get(pageId) ?? [];
+    if (redoStack.length === 0) {
+      onToast('Nothing to redo');
+      return;
+    }
+    const nextHtml = redoStack[redoStack.length - 1];
+    typingRedoRef.current.set(pageId, redoStack.slice(0, -1));
+    const undoStack = typingUndoRef.current.get(pageId) ?? [];
+    typingUndoRef.current.set(pageId, pushHistorySnapshot(undoStack, currentHtml, MAX_UNDO_HISTORY));
+    if (el) el.innerHTML = nextHtml;
+    onUpdateNote(
+      note.id,
+      (prev) => ({
+        ...prev,
+        excerpt: pageIdx === 0 ? stripHtmlToExcerpt(nextHtml) : prev.excerpt,
+        pages: prev.pages.map((p) => (p.id === pageId ? { ...p, html: nextHtml } : p)),
+      }),
+      { immediate: true },
+    );
+  }, [getActiveTypingEl, note.id, note.pages, onToast, onUpdateNote]);
+
   const handleCanvasUndo = useCallback(() => {
     pageHandlesRef.current.get(activePageIdRef.current)?.undo();
   }, []);
@@ -788,49 +1089,15 @@ export function NoteEditor({
     pageHandlesRef.current.get(activePageIdRef.current)?.redo();
   }, []);
 
-  // Keyboard shortcuts targeting active page + Ctrl/Cmd zoom
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      const inEditable =
-        target?.isContentEditable || target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
-      if (e.metaKey || e.ctrlKey) {
-        if (e.key === '=' || e.key === '+') {
-          e.preventDefault();
-          applyEditorZoom(stepEditorZoom(editorZoom, 'in'));
-          return;
-        }
-        if (e.key === '-') {
-          e.preventDefault();
-          applyEditorZoom(stepEditorZoom(editorZoom, 'out'));
-          return;
-        }
-        if (e.key === '0') {
-          e.preventDefault();
-          applyEditorZoom(1);
-          return;
-        }
-      }
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        e.key.toLowerCase() === 'z' &&
-        !inEditable &&
-        mode === 'stylus'
-      ) {
-        e.preventDefault();
-        if (e.shiftKey) handleCanvasRedo();
-        else handleCanvasUndo();
-      }
-      if ((e.key === 'Delete' || e.key === 'Backspace') && !inEditable) {
-        const deleted = pageHandlesRef.current
-          .get(activePageIdRef.current)
-          ?.deleteSelectedStrokes();
-        if (deleted) e.preventDefault();
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [applyEditorZoom, editorZoom, handleCanvasRedo, handleCanvasUndo, mode]);
+  const handleEditorUndo = useCallback(() => {
+    if (mode === 'typing') handleTypingUndo();
+    else handleCanvasUndo();
+  }, [handleCanvasUndo, handleTypingUndo, mode]);
+
+  const handleEditorRedo = useCallback(() => {
+    if (mode === 'typing') handleTypingRedo();
+    else handleCanvasRedo();
+  }, [handleCanvasRedo, handleTypingRedo, mode]);
 
   // Typing layer edits delegated to the active page's editable sheet
   const saveTypingHtml = useCallback(() => {
@@ -853,6 +1120,19 @@ export function NoteEditor({
   const runExecFormatImmediate = useCallback(
     (cmd: string, value?: string) => {
       restoreTypingSelection();
+      const el = getActiveTypingEl();
+      const pageId = activePageIdRef.current;
+      if (el && cmd !== 'undo' && cmd !== 'redo') {
+        recordTypingSnapshot(pageId, el.innerHTML, true);
+      }
+      if (cmd === 'undo') {
+        handleTypingUndo();
+        return;
+      }
+      if (cmd === 'redo') {
+        handleTypingRedo();
+        return;
+      }
       try {
         document.execCommand('styleWithCSS', false, 'true');
       } catch {
@@ -862,7 +1142,7 @@ export function NoteEditor({
       captureTypingSelection();
       saveTypingHtml();
     },
-    [captureTypingSelection, restoreTypingSelection, saveTypingHtml],
+    [captureTypingSelection, getActiveTypingEl, handleTypingRedo, handleTypingUndo, recordTypingSnapshot, restoreTypingSelection, saveTypingHtml],
   );
 
   // Flush queued formatting command once mode finishes transitioning to 'typing'
@@ -888,6 +1168,225 @@ export function NoteEditor({
     [mode, runExecFormatImmediate],
   );
 
+  // Desktop and Samsung DeX Mode Keyboard Shortcuts + Virtual Keyboard support
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const inInput = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
+      const inContentEditable = target?.isContentEditable === true;
+
+      if (e.metaKey || e.ctrlKey) {
+        const key = e.key.toLowerCase();
+        // 1. Save: Ctrl+S -> instant note save (prevent browser save-as dialog)
+        if (key === 's') {
+          e.preventDefault();
+          onUpdateNote(note.id, (prev) => prev, { immediate: true });
+          onToast('All changes saved');
+          return;
+        }
+        // 2. Undo / Redo (unified 15-version history in both Stylus & Typing modes)
+        if (key === 'z' && !inInput) {
+          e.preventDefault();
+          if (!e.shiftKey) handleEditorUndo();
+          else handleEditorRedo();
+          return;
+        }
+        if (key === 'y' && !inInput) {
+          e.preventDefault();
+          handleEditorRedo();
+          return;
+        }
+        // 3. Zoom: Ctrl + / - / 0
+        if (e.key === '=' || e.key === '+') {
+          e.preventDefault();
+          applyEditorZoom(stepEditorZoom(editorZoom, 'in'));
+          return;
+        }
+        if (e.key === '-') {
+          e.preventDefault();
+          applyEditorZoom(stepEditorZoom(editorZoom, 'out'));
+          return;
+        }
+        if (e.key === '0') {
+          e.preventDefault();
+          applyEditorZoom(1);
+          return;
+        }
+        // 4. Text Formatting (Desktop & DeX mode)
+        if (!inInput) {
+          if (key === 'b') {
+            e.preventDefault();
+            execFormat('bold');
+            return;
+          }
+          if (key === 'i') {
+            e.preventDefault();
+            execFormat('italic');
+            return;
+          }
+          if (key === 'u') {
+            e.preventDefault();
+            execFormat('underline');
+            return;
+          }
+          if (key === '1') {
+            e.preventDefault();
+            execFormat('formatBlock', 'H1');
+            return;
+          }
+          if (key === '2') {
+            e.preventDefault();
+            execFormat('formatBlock', 'H2');
+            return;
+          }
+          if (key === '3') {
+            e.preventDefault();
+            execFormat('formatBlock', 'H3');
+            return;
+          }
+        }
+        // 5. Find: Ctrl+F
+        if (key === 'f') {
+          e.preventDefault();
+          setOpenMenu('search');
+          return;
+        }
+        // 6. Paste copied attachment or strokes when outside text inputs
+        if (key === 'v' && !inInput && !inContentEditable) {
+          if (attachmentClipboard) {
+            e.preventDefault();
+            const copyId = `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+            void (async () => {
+              const rec = await getAttachmentFromDB(attachmentClipboard.id);
+              if (rec) {
+                await saveAttachmentToDB({
+                  ...rec,
+                  id: copyId,
+                  noteId: note.id,
+                  pageId: note.pages[activePageIdxRef.current]?.id ?? rec.pageId,
+                  createdAt: Date.now(),
+                });
+              }
+              const pasted: AttachmentRef = {
+                ...attachmentClipboard,
+                id: copyId,
+                x: (attachmentClipboard.x ?? 48) + 22,
+                y: (attachmentClipboard.y ?? 96) + 22,
+                createdAt: Date.now(),
+              };
+              onUpdateNote(
+                note.id,
+                (prev) => ({
+                  ...prev,
+                  pages: prev.pages.map((p, i) =>
+                    i === activePageIdxRef.current
+                      ? { ...p, attachments: [...p.attachments, pasted] }
+                      : p,
+                  ),
+                }),
+                { immediate: true },
+              );
+              setSelectedAttachmentId(copyId);
+              onToast('Pasted attachment');
+            })();
+            return;
+          }
+          if (strokeClipboard && strokeClipboard.length > 0 && mode === 'stylus') {
+            e.preventDefault();
+            const dup = strokeClipboard.map((s) => ({
+              ...s,
+              id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              points: s.points.map((pt) => ({ ...pt, x: pt.x + 20, y: pt.y + 20 })),
+            }));
+            onUpdateNote(
+              note.id,
+              (prev) => ({
+                ...prev,
+                pages: prev.pages.map((p, i) =>
+                  i === activePageIdxRef.current
+                    ? { ...p, strokes: [...p.strokes, ...dup] }
+                    : p,
+                ),
+              }),
+              { immediate: true },
+            );
+            onToast(`Pasted ${dup.length} stroke(s)`);
+            return;
+          }
+        }
+      }
+
+      // Delete strokes or selected attachment
+      if ((e.key === 'Delete' || e.key === 'Backspace') && !inInput && !inContentEditable) {
+        if (selectedAttachmentId) {
+          e.preventDefault();
+          const targetId = selectedAttachmentId;
+          setSelectedAttachmentId(null);
+          void deleteAttachmentFromDB(targetId);
+          onUpdateNote(
+            note.id,
+            (prev) => ({
+              ...prev,
+              pages: prev.pages.map((p, i) =>
+                i === activePageIdxRef.current
+                  ? { ...p, attachments: p.attachments.filter((a) => a.id !== targetId) }
+                  : p,
+              ),
+            }),
+            { immediate: true },
+          );
+          onToast('Deleted attachment');
+          return;
+        }
+        const deleted = pageHandlesRef.current
+          .get(activePageIdRef.current)
+          ?.deleteSelectedStrokes();
+        if (deleted) e.preventDefault();
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [
+    applyEditorZoom,
+    attachmentClipboard,
+    editorZoom,
+    execFormat,
+    handleCanvasRedo,
+    handleCanvasUndo,
+    handleEditorRedo,
+    handleEditorUndo,
+    mode,
+    note.id,
+    note.pages,
+    onToast,
+    onUpdateNote,
+    saveTypingHtml,
+    selectedAttachmentId,
+    strokeClipboard,
+  ]);
+
+  // Virtual keyboard scroll-into-view for Android on-screen keyboards
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const onViewportResize = () => {
+      const activeEl = document.activeElement as HTMLElement | null;
+      if (
+        activeEl &&
+        (activeEl.tagName === 'INPUT' ||
+          activeEl.tagName === 'TEXTAREA' ||
+          activeEl.isContentEditable)
+      ) {
+        window.setTimeout(() => {
+          activeEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }, 60);
+      }
+    };
+    vv.addEventListener('resize', onViewportResize);
+    return () => vv.removeEventListener('resize', onViewportResize);
+  }, []);
+
   const cycleHeading = () => {
     const nextIdx = (headingIdx + 1) % HEADINGS.length;
     setHeadingIdx(nextIdx);
@@ -895,11 +1394,115 @@ export function NoteEditor({
     onToast(HEADINGS[nextIdx].label);
   };
 
-  const cycleFontSize = () => {
-    const nextIdx = (sizeIdx + 1) % FONT_SIZES.length;
-    setSizeIdx(nextIdx);
-    flushAllTypingHtml();
-  };
+  const applyFontSizePx = useCallback(
+    (raw: number | string) => {
+      const nextPx = clampFontSizePx(raw, fontSizePx);
+      setFontSizePx(nextPx);
+      setFontSizeInput(String(nextPx));
+      const nearestIdx = FONT_SIZES.reduce(
+        (best, val, idx) =>
+          Math.abs(val - nextPx) < Math.abs(FONT_SIZES[best] - nextPx) ? idx : best,
+        0,
+      );
+      setSizeIdx(nearestIdx);
+
+      // Apply directly to active text selection when text is highlighted
+      if (mode === 'typing') {
+        restoreTypingSelection();
+        const sel = window.getSelection();
+        const el = getActiveTypingEl();
+        if (el && sel && sel.rangeCount > 0 && !sel.isCollapsed && el.contains(sel.anchorNode)) {
+          recordTypingSnapshot(activePageIdRef.current, el.innerHTML, true);
+          try {
+            const range = sel.getRangeAt(0);
+            const span = document.createElement('span');
+            span.style.fontSize = `${nextPx}px`;
+            span.appendChild(range.extractContents());
+            range.insertNode(span);
+            sel.removeAllRanges();
+            const after = document.createRange();
+            after.selectNodeContents(span);
+            sel.addRange(after);
+            captureTypingSelection();
+            saveTypingHtml();
+            return;
+          } catch {
+            // Fall back to base page font size below
+          }
+        }
+      }
+      flushAllTypingHtml();
+    },
+    [captureTypingSelection, flushAllTypingHtml, fontSizePx, getActiveTypingEl, mode, recordTypingSnapshot, restoreTypingSelection, saveTypingHtml],
+  );
+
+  const openEquationCreator = useCallback(
+    (equation: EquationItem | null = null, pageIndex = activePageIdxRef.current) => {
+      setOpenMenu(null);
+      setEquationModalState({ open: true, pageIndex, equation });
+    },
+    [],
+  );
+
+  const handleSaveEquation = useCallback(
+    (latex: string, fontSize: number, existingId?: string) => {
+      const trimmed = latex.trim();
+      if (!trimmed) return;
+      const targetIdx = Math.max(0, Math.min(note.pages.length - 1, equationModalState.pageIndex));
+      onUpdateNote(
+        note.id,
+        (prev) => ({
+          ...prev,
+          pages: prev.pages.map((p, idx) => {
+            if (idx !== targetIdx) return p;
+            const list = p.equations ?? [];
+            if (existingId) {
+              return {
+                ...p,
+                equations: list.map((eq) =>
+                  eq.id === existingId ? { ...eq, latex: trimmed, fontSize } : eq,
+                ),
+              };
+            }
+            const nextEq: EquationItem = {
+              id: `eq-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+              latex: trimmed,
+              x: 48 + (list.length % 4) * 20,
+              y: 120 + (list.length % 5) * 32,
+              fontSize,
+              color: mode === 'typing' ? typingColor : currentColor,
+            };
+            return { ...p, equations: [...list, nextEq] };
+          }),
+        }),
+        { immediate: true },
+      );
+      setEquationModalState({ open: false, pageIndex: targetIdx, equation: null });
+      onToast(existingId ? 'Equation updated' : 'Equation added — drag to position');
+    },
+    [currentColor, equationModalState.pageIndex, mode, note.id, note.pages.length, onToast, onUpdateNote, typingColor],
+  );
+
+  const handleDeleteEquation = useCallback(
+    (eqId: string) => {
+      const targetIdx = equationModalState.pageIndex;
+      onUpdateNote(
+        note.id,
+        (prev) => ({
+          ...prev,
+          pages: prev.pages.map((p, idx) =>
+            idx === targetIdx
+              ? { ...p, equations: (p.equations ?? []).filter((eq) => eq.id !== eqId) }
+              : p,
+          ),
+        }),
+        { immediate: true },
+      );
+      setEquationModalState({ open: false, pageIndex: targetIdx, equation: null });
+      onToast('Equation removed');
+    },
+    [equationModalState.pageIndex, note.id, onToast, onUpdateNote],
+  );
 
   const cycleFontFamily = () => {
     const nextIdx = (fontIdx + 1) % FONT_FAMILIES.length;
@@ -912,7 +1515,31 @@ export function NoteEditor({
     const next: 'left' | 'center' | 'right' =
       alignMode === 'left' ? 'center' : alignMode === 'center' ? 'right' : 'left';
     setAlignMode(next);
+    const el = getActiveTypingEl();
+    if (el) {
+      el.focus();
+      const sel = window.getSelection();
+      if (sel && sel.anchorNode && el.contains(sel.anchorNode)) {
+        let cur: Node | null = sel.anchorNode;
+        while (cur && cur !== el) {
+          if (
+            cur instanceof HTMLElement &&
+            /^(P|DIV|H1|H2|H3|LI|TD|TH|BLOCKQUOTE)$/.test(cur.tagName)
+          ) {
+            cur.style.textAlign = next;
+            break;
+          }
+          cur = cur.parentNode;
+        }
+      } else if (el.firstElementChild instanceof HTMLElement) {
+        el.firstElementChild.style.textAlign = next;
+      } else {
+        el.style.textAlign = next;
+      }
+    }
     execFormat(next === 'left' ? 'justifyLeft' : next === 'center' ? 'justifyCenter' : 'justifyRight');
+    saveTypingHtml();
+    onToast(`Aligned ${next}`);
   };
 
   const insertChecklistItem = () => {
@@ -1158,14 +1785,12 @@ export function NoteEditor({
 
     if (pending === 'pdf-import') {
       try {
-        onToast(`Importing "${file.name}"...`);
+        setPdfModalProgress({ active: true, fileName: file.name, currentPage: 1, totalPages: 1 });
         const startPageNum = note.pages.length + 1;
         const res = await importPdfFileAsPages(file, note.id, {
           startPageNumber: startPageNum,
           onProgress: (cur, total) => {
-            if (total > 3 && (cur === 1 || cur % 5 === 0 || cur === total)) {
-              onToast(`Importing PDF (${cur}/${total})...`);
-            }
+            setPdfModalProgress({ active: true, fileName: file.name, currentPage: cur, totalPages: total });
           },
         });
         const targetIndex = note.pages.length;
@@ -1185,6 +1810,8 @@ export function NoteEditor({
         window.setTimeout(() => scrollToPageIndex(targetIndex), 90);
       } catch (err) {
         onToast(err instanceof Error ? err.message : 'Failed to import PDF pages');
+      } finally {
+        setPdfModalProgress(null);
       }
       return;
     }
@@ -1245,6 +1872,83 @@ export function NoteEditor({
       );
     },
     [note.id, onUpdateNote],
+  );
+
+  const duplicateAttachment = useCallback(
+    async (pageIdx: number, att: AttachmentRef) => {
+      const rec = await getAttachmentFromDB(att.id);
+      const nextId = `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      if (rec) {
+        await saveAttachmentToDB({
+          ...rec,
+          id: nextId,
+          createdAt: Date.now(),
+        });
+      }
+      const nextRef: AttachmentRef = {
+        ...att,
+        id: nextId,
+        x: (att.x ?? 48) + 24,
+        y: (att.y ?? 96) + 24,
+        zIndex: (att.zIndex ?? 12) + 1,
+        createdAt: Date.now(),
+      };
+      onUpdateNote(
+        note.id,
+        (prev) => ({
+          ...prev,
+          pages: prev.pages.map((p, i) =>
+            i === pageIdx ? { ...p, attachments: [...p.attachments, nextRef] } : p,
+          ),
+        }),
+        { immediate: true },
+      );
+      setSelectedAttachmentId(nextId);
+      onToast('Duplicated attachment');
+    },
+    [note.id, onToast, onUpdateNote],
+  );
+
+  const applyCroppedAttachment = useCallback(
+    async (pageIdx: number, att: AttachmentRef, croppedBlob: Blob, crop: AttachmentCrop) => {
+      const existing = await getAttachmentFromDB(att.id);
+      const nextId = `att-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      await saveAttachmentToDB({
+        id: nextId,
+        noteId: note.id,
+        pageId: existing?.pageId ?? note.pages[pageIdx]?.id ?? '',
+        kind: att.kind,
+        name: att.name,
+        mimeType: 'image/png',
+        size: croppedBlob.size,
+        blob: croppedBlob,
+        createdAt: Date.now(),
+      });
+      await deleteAttachmentFromDB(att.id);
+      onUpdateNote(
+        note.id,
+        (prev) => ({
+          ...prev,
+          pages: prev.pages.map((p, i) =>
+            i === pageIdx
+              ? {
+                  ...p,
+                  attachments: p.attachments.map((a) =>
+                    a.id === att.id
+                      ? { ...a, id: nextId, mimeType: 'image/png', size: croppedBlob.size, crop, height: undefined }
+                      : a,
+                  ),
+                }
+              : p,
+          ),
+        }),
+        { immediate: true },
+      );
+      setSelectedAttachmentId(nextId);
+      setCropTarget(null);
+      onToast('Image cropped');
+    },
+    [note.id, note.pages, onToast, onUpdateNote],
   );
 
   // Camera snapshot capture
@@ -1406,7 +2110,7 @@ export function NoteEditor({
   const reportPdfOutcome = (outcome: PdfDeliveryOutcome, intent: 'export' | 'share') => {
     if (outcome === 'canceled') return;
     if (outcome === 'saved-documents') {
-      onToast('Saved PDF to Documents/NoteAndStylus');
+      onToast('Saved PDF to Documents/SilverNote');
     } else if (outcome === 'downloaded') {
       onToast('Downloaded PDF');
     } else {
@@ -1555,7 +2259,6 @@ export function NoteEditor({
     setPullProgress(clamped);
   }, []);
 
-  const isHorizontalPages = note.scrollDirection === 'horizontal';
   const PULL_THRESHOLD_PX = 120;
 
   const isAtPageEnd = useCallback(() => {
@@ -1756,55 +2459,166 @@ export function NoteEditor({
         onChange={handleFileChange}
       />
 
-      {/* True Floating Top Pill Toolbar Overlay (pages scroll full-bleed underneath) */}
-      <header className="pointer-events-none absolute top-0 inset-x-0 w-full max-w-full flex flex-nowrap items-center justify-center gap-gutter-sm sm:gap-gutter-md px-gutter-md sm:px-gutter-lg pt-gutter-md sm:pt-gutter-lg pb-gutter-sm z-30 min-w-0">
+      {/* True Floating Top Pill Toolbar Overlay (title moved above Page 1; no One-Hand button) */}
+      <header
+        className={`pointer-events-none absolute top-0 inset-x-0 w-full max-w-full flex items-center safe-header-pad safe-system-top z-30 min-w-0 ${
+          isLandscapeMobile ? 'pb-1 gap-2 flex-nowrap justify-center' : 'pb-gutter-sm'
+        } ${
+          useThumbDock
+            ? 'justify-between gap-2 flex-nowrap'
+            : 'flex-wrap sm:flex-nowrap justify-center gap-2 sm:gap-gutter-sm'
+        }`}
+      >
         {/* Standalone Back Button */}
         <button
           type="button"
           aria-label="Back to library"
           onClick={handleBackClick}
-          className="pointer-events-auto h-12 w-12 rounded-full bg-dark-surface-container/75 backdrop-blur-2xl backdrop-saturate-150 border border-white/12 shadow-lg flex items-center justify-center shrink-0 text-dark-primary hover:bg-dark-surface-container-highest transition-colors"
+          className={`pointer-events-auto rounded-full bg-dark-surface-container/86 backdrop-blur-2xl backdrop-saturate-150 border border-white/12 shadow-lg flex items-center justify-center shrink-0 text-dark-primary hover:bg-dark-surface-container-highest transition-colors ${
+            isLandscapeMobile ? 'h-9 w-9' : 'h-10 w-10 sm:h-11 sm:w-11'
+          }`}
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
         </button>
 
-        {/* Separate Reading / Editing Mode Container */}
+        {/* Compact Page & Save Status Pill (editable note title now lives cleanly above Page 1) */}
         <div
-          role="group"
-          aria-label="Reading and editing mode"
-          className="pointer-events-auto h-12 flex items-center gap-gutter-xs px-1.5 rounded-full bg-dark-surface-container/75 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 shadow-lg shrink-0"
+          className={`pointer-events-auto flex items-center gap-2 px-3 rounded-full bg-dark-surface-container/82 backdrop-blur-2xl backdrop-saturate-150 border border-white/12 shadow-lg shrink-0 ${
+            useThumbDock ? 'h-10 mr-auto' : isLandscapeMobile ? 'h-9' : 'h-11'
+          }`}
         >
-          <button
-            type="button"
-            aria-pressed={mode === 'reading'}
-            onClick={enterReadingMode}
-            className={`h-9 px-gutter-md rounded-full flex items-center gap-gutter-xs shrink-0 whitespace-nowrap transition-colors duration-state-change ${
-              mode === 'reading'
-                ? 'bg-dark-surface-container-highest/95 text-dark-primary'
-                : 'text-dark-on-surface-variant hover:text-dark-primary'
+          <span className="font-mono text-[11px] sm:text-xs text-dark-on-surface-variant tabular-nums whitespace-nowrap">
+            {mode === 'reading'
+              ? `Reading · ${visiblePageIdx + 1}/${note.pages.length}`
+              : `${visiblePageIdx + 1} / ${note.pages.length}`}
+          </span>
+          <span
+            title={
+              saveStatus === 'saving'
+                ? 'Saving changes...'
+                : saveStatus === 'error'
+                  ? 'Save error'
+                  : 'All changes saved'
+            }
+            aria-label={
+              saveStatus === 'saving'
+                ? 'Saving changes'
+                : saveStatus === 'error'
+                  ? 'Save error'
+                  : 'Saved'
+            }
+            className={`w-1.5 h-1.5 rounded-full shrink-0 transition-colors ${
+              saveStatus === 'saving'
+                ? 'bg-ink-yellow animate-pulse'
+                : saveStatus === 'error'
+                  ? 'bg-ink-red'
+                  : 'bg-emerald-400/80'
             }`}
-          >
-            <BookOpen className="w-4 h-4" aria-hidden="true" />
-            <span className="font-label text-label-md">Reading</span>
-          </button>
-          <button
-            type="button"
-            aria-pressed={mode !== 'reading'}
-            onClick={exitReadingMode}
-            className={`h-9 px-gutter-md rounded-full flex items-center gap-gutter-xs shrink-0 whitespace-nowrap transition-colors duration-state-change ${
-              mode !== 'reading'
-                ? 'bg-dark-surface-container-highest/95 text-dark-primary'
-                : 'text-dark-on-surface-variant hover:text-dark-primary'
-            }`}
-          >
-            <PenLine className="w-4 h-4" aria-hidden="true" />
-            <span className="font-label text-label-md">Editing</span>
-          </button>
+          />
         </div>
 
-        {/* ACTIVE TOOLS PILL (single-row, horizontally scrollable with edge fades on small windows) */}
-        {mode !== 'reading' && (
-          <div className="pointer-events-auto relative min-w-0 max-w-full flex items-center rounded-full bg-dark-surface-container/78 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 shadow-lg overflow-hidden animate-toolbar-in">
+        {/* Right-side compact controls (Fixed Undo/Redo in thumb-dock mode across BOTH modes + Icon-Only Mode Switcher) */}
+        <div className="pointer-events-auto flex items-center gap-1.5 shrink-0">
+          {useThumbDock && mode !== 'reading' && (
+            <div
+              role="group"
+              aria-label="Undo and redo"
+              className="h-10 flex items-center gap-0.5 px-1 rounded-full bg-dark-surface-container/86 backdrop-blur-2xl border border-white/12 shadow-lg shrink-0"
+            >
+              <button
+                type="button"
+                aria-label="Undo"
+                title="Undo (15 versions kept)"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  captureTypingSelection();
+                }}
+                onClick={handleEditorUndo}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/10"
+              >
+                <Undo2 className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Redo"
+                title="Redo (15 versions kept)"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  captureTypingSelection();
+                }}
+                onClick={handleEditorRedo}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/10"
+              >
+                <Redo2 className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+
+          {/* Icon-Only Mode Switcher Container (Stylus | Typing | Reading) */}
+          <div
+            role="group"
+            aria-label="Editor mode switcher"
+            className={`flex items-center gap-0.5 px-1 rounded-full bg-dark-surface-container/86 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 shadow-lg shrink-0 ${
+              useThumbDock ? 'h-10' : isLandscapeMobile ? 'h-9' : 'h-11 gap-1'
+            }`}
+          >
+            <button
+              type="button"
+              aria-label="Stylus drawing mode"
+              aria-pressed={mode === 'stylus'}
+              title="Stylus mode"
+              onClick={() => handleSwitchMode('stylus')}
+              className={`rounded-full flex items-center justify-center shrink-0 transition-colors duration-state-change ${
+                useThumbDock ? 'h-8 w-8' : isLandscapeMobile ? 'h-7 w-7' : 'h-9 w-9'
+              } ${
+                mode === 'stylus'
+                  ? 'bg-dark-surface-container-highest/95 text-dark-primary shadow-sm ring-1 ring-white/15'
+                  : 'text-dark-on-surface-variant hover:text-dark-primary'
+              }`}
+            >
+              <PenTool className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Typing editor mode"
+              aria-pressed={mode === 'typing'}
+              title="Typing mode"
+              onClick={() => {
+                handleSwitchMode('typing');
+                window.setTimeout(() => getActiveTypingEl()?.focus(), 60);
+              }}
+              className={`rounded-full flex items-center justify-center shrink-0 transition-colors duration-state-change ${
+                useThumbDock ? 'h-8 w-8' : isLandscapeMobile ? 'h-7 w-7' : 'h-9 w-9'
+              } ${
+                mode === 'typing'
+                  ? 'bg-dark-surface-container-highest/95 text-dark-primary shadow-sm ring-1 ring-white/15'
+                  : 'text-dark-on-surface-variant hover:text-dark-primary'
+              }`}
+            >
+              <Keyboard className="w-4 h-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              aria-label="Reading mode"
+              aria-pressed={mode === 'reading'}
+              title="Reading mode"
+              onClick={enterReadingMode}
+              className={`rounded-full flex items-center justify-center shrink-0 transition-colors duration-state-change ${
+                useThumbDock ? 'h-8 w-8' : isLandscapeMobile ? 'h-7 w-7' : 'h-9 w-9'
+              } ${
+                mode === 'reading'
+                  ? 'bg-dark-surface-container-highest/95 text-dark-primary shadow-sm ring-1 ring-white/15'
+                  : 'text-dark-on-surface-variant hover:text-dark-primary'
+              }`}
+            >
+              <BookOpen className="w-4 h-4" aria-hidden="true" />
+            </button>
+          </div>
+        </div>
+
+        {/* ACTIVE TOOLS PILL (Desktop, Tablet & Landscape Mobile; moves to dual-row bottom thumb dock on portrait mobile) */}
+        {mode !== 'reading' && !useThumbDock && (
+          <div className="pointer-events-auto relative min-w-0 max-w-full w-full sm:w-auto flex items-center rounded-full bg-dark-surface-container/84 backdrop-blur-2xl backdrop-saturate-150 border border-dark-primary/15 shadow-lg overflow-hidden animate-toolbar-in">
             {toolbarScrollState.left && (
               <div
                 aria-hidden="true"
@@ -1824,33 +2638,23 @@ export function NoteEditor({
                 onWheel={handleToolbarWheel}
                 role="toolbar"
                 aria-label="Stylus tools"
-                className="h-12 w-full overflow-x-auto no-scrollbar touch-pan-x scroll-smooth flex items-center gap-gutter-sm px-gutter-md"
+                className={`${isLandscapeMobile ? 'h-10 gap-1.5 px-2.5' : 'h-12 gap-gutter-sm px-gutter-md'} w-full overflow-x-auto no-scrollbar touch-pan-x scroll-smooth flex items-center`}
               >
                 <div className="flex items-center gap-gutter-xs shrink-0">
-                <button
-                  type="button"
-                  aria-label="Switch to typing mode"
-                  title="Switch to Typing mode"
-                  onClick={() => {
-                    setMode('typing');
-                    window.setTimeout(() => getActiveTypingEl()?.focus(), 40);
-                  }}
-                  className="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary bg-dark-surface-container-highest hover:bg-dark-surface-variant"
-                >
-                  <Keyboard className="w-4 h-4" aria-hidden="true" />
-                </button>
               <button
                 type="button"
-                aria-label="Undo stroke"
-                onClick={handleCanvasUndo}
+                aria-label="Undo"
+                title="Undo (15 versions kept)"
+                onClick={handleEditorUndo}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Undo2 className="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
-                aria-label="Redo stroke"
-                onClick={handleCanvasRedo}
+                aria-label="Redo"
+                title="Redo (15 versions kept)"
+                onClick={handleEditorRedo}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Redo2 className="w-4 h-4" aria-hidden="true" />
@@ -1875,36 +2679,52 @@ export function NoteEditor({
                         ? tapeConfig.color
                         : currentColor;
                 const normalizedSw = swColor.toUpperCase();
+                const isSelected = activeHex.toUpperCase() === normalizedSw;
                 return (
                   <button
                     key={`${normalizedSw}-${idx}`}
                     type="button"
-                    aria-label={`Toolbar color ${normalizedSw}`}
-                    title={`Color ${normalizedSw} (change slots via colour wheel)`}
+                    aria-label={`Toolbar color button ${idx + 1}: ${normalizedSw}`}
+                    title={`Button ${idx + 1} (${normalizedSw}) · Tap to use, tap again or double-click to change color`}
                     onClick={() => {
-                      if (drawingTool === 'highlighter') {
-                        setHighlighterConfig((prev) => ({ ...prev, color: normalizedSw }));
-                      } else if (drawingTool === 'laser') {
-                        setLaserConfig((prev) => ({
-                          ...prev,
-                          colorMode: 'single',
-                          ...(prev.style === 'bordered'
-                            ? { borderColor: normalizedSw }
-                            : { color: normalizedSw }),
-                        }));
-                      } else if (drawingTool === 'tape') {
-                        setTapeConfig((prev) => ({
-                          ...prev,
-                          mode: 'color',
-                          pattern: 'solid',
-                          color: normalizedSw,
-                        }));
+                      setActiveColorSlot(idx);
+                      if (isSelected) {
+                        setOpenMenu((m) => (m === 'colour' ? null : 'colour'));
                       } else {
-                        setCurrentColor(normalizedSw);
+                        if (drawingTool === 'highlighter') {
+                          setHighlighterConfig((prev) => ({ ...prev, color: normalizedSw }));
+                        } else if (drawingTool === 'laser') {
+                          setLaserConfig((prev) => ({
+                            ...prev,
+                            colorMode: 'single',
+                            ...(prev.style === 'bordered'
+                              ? { borderColor: normalizedSw }
+                              : { color: normalizedSw }),
+                          }));
+                        } else if (drawingTool === 'tape') {
+                          setTapeConfig((prev) => ({
+                            ...prev,
+                            mode: 'color',
+                            pattern: 'solid',
+                            color: normalizedSw,
+                          }));
+                        } else {
+                          setCurrentColor(normalizedSw);
+                        }
                       }
                     }}
+                    onDoubleClick={(e) => {
+                      e.preventDefault();
+                      setActiveColorSlot(idx);
+                      setOpenMenu('colour');
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      setActiveColorSlot(idx);
+                      setOpenMenu('colour');
+                    }}
                     className={`w-5 h-5 rounded-full border border-white/25 transition-transform ${
-                      activeHex.toUpperCase() === normalizedSw
+                      isSelected
                         ? 'ring-2 ring-dark-primary ring-offset-2 ring-offset-dark-surface-container scale-105'
                         : 'hover:scale-110'
                     }`}
@@ -1916,7 +2736,9 @@ export function NoteEditor({
                 type="button"
                 aria-label="Custom color wheel"
                 title="Change ink or toolbar swatch colours"
-                onClick={() => setOpenMenu((m) => (m === 'colour' ? null : 'colour'))}
+                onClick={() => {
+                  setOpenMenu((m) => (m === 'colour' ? null : 'colour'));
+                }}
                 className="w-5 h-5 rounded-full rainbow-swatch border border-white/30 hover:scale-110 transition-transform"
               />
             </div>
@@ -2065,8 +2887,9 @@ export function NoteEditor({
               </button>
               <button
                 type="button"
-                aria-label="Math formula"
-                onClick={() => setOpenMenu((m) => (m === 'math' ? null : 'math'))}
+                aria-label="Insert LaTeX equation"
+                title="Equation creator (LaTeX)"
+                onClick={() => openEquationCreator()}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Sigma className="w-4 h-4" aria-hidden="true" />
@@ -2143,10 +2966,19 @@ export function NoteEditor({
             <div className="flex items-center gap-gutter-xs shrink-0">
               <button
                 type="button"
-                aria-label={canvasLocked ? 'Unlock canvas' : 'Lock canvas'}
+                aria-label={canvasLocked ? 'Unlock zoom & scroll' : 'Lock zoom & scroll'}
+                title={
+                  canvasLocked
+                    ? 'Zoom & scroll locked (drawing still enabled)'
+                    : 'Lock zoom & scroll while drawing'
+                }
                 onClick={() => {
                   setCanvasLocked((v) => !v);
-                  onToast(canvasLocked ? 'Canvas unlocked' : 'Canvas locked');
+                  onToast(
+                    canvasLocked
+                      ? 'Zoom & scroll unlocked'
+                      : 'Zoom & scroll locked — drawing stays enabled',
+                  );
                 }}
                 className={`w-8 h-8 rounded-full flex items-center justify-center hover:bg-dark-surface-container-highest ${
                   canvasLocked ? 'text-ink-blue bg-dark-surface-container-highest' : 'text-dark-on-surface'
@@ -2180,38 +3012,31 @@ export function NoteEditor({
                 onWheel={handleToolbarWheel}
                 role="toolbar"
                 aria-label="Typing formatting tools"
-                className="h-12 w-full overflow-x-auto no-scrollbar touch-pan-x scroll-smooth flex items-center gap-gutter-sm px-gutter-md"
+                className={`${isLandscapeMobile ? 'h-10 gap-1.5 px-2.5' : 'h-12 gap-gutter-sm px-gutter-md'} w-full overflow-x-auto no-scrollbar touch-pan-x scroll-smooth flex items-center`}
               >
                 <div className="flex items-center gap-gutter-xs shrink-0">
               <button
                 type="button"
-                aria-label="Switch to stylus mode"
-                title="Switch to Stylus mode"
-                onClick={() => handleSwitchMode('stylus')}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary bg-dark-surface-container-highest hover:bg-dark-surface-variant"
-              >
-                <PenTool className="w-4 h-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Undo text"
+                aria-label="Undo"
+                title="Undo (15 versions kept)"
                 onMouseDown={(e) => {
                   e.preventDefault();
                   captureTypingSelection();
                 }}
-                onClick={() => execFormat('undo')}
+                onClick={handleEditorUndo}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Undo2 className="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
-                aria-label="Redo text"
+                aria-label="Redo"
+                title="Redo (15 versions kept)"
                 onMouseDown={(e) => {
                   e.preventDefault();
                   captureTypingSelection();
                 }}
-                onClick={() => execFormat('redo')}
+                onClick={handleEditorRedo}
                 className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Redo2 className="w-4 h-4" aria-hidden="true" />
@@ -2220,43 +3045,60 @@ export function NoteEditor({
 
             <span className="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true" />
 
+            {/* Clean B / I / U + Single Text Color Dot + Highlight + Color Wheel */}
             <div className="flex items-center gap-gutter-xs shrink-0">
               <button
                 type="button"
+                aria-label="Bold"
+                title="Bold (Ctrl+B)"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  captureTypingSelection();
+                }}
+                onClick={() => execFormat('bold')}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"
+              >
+                <Bold className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Italic"
+                title="Italic (Ctrl+I)"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  captureTypingSelection();
+                }}
+                onClick={() => execFormat('italic')}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"
+              >
+                <Italic className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
                 aria-label="Underline"
-                title="Underline"
+                title="Underline (Ctrl+U)"
                 onMouseDown={(e) => {
                   e.preventDefault();
                   captureTypingSelection();
                 }}
                 onClick={() => execFormat('underline')}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"
               >
                 <Underline className="w-4 h-4" aria-hidden="true" />
               </button>
-              {typingSwatches.map((swHex, idx) => (
-                <button
-                  key={`${swHex}-${idx}`}
-                  type="button"
-                  aria-label={`Text color ${swHex}`}
-                  title={`Text color ${swHex}`}
-                  onMouseDown={(e) => {
-                    e.preventDefault();
-                    captureTypingSelection();
-                  }}
-                  onClick={() => {
-                    setTypingColor(swHex);
-                    execFormat('foreColor', swHex);
-                  }}
-                  className={`w-8 h-8 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest ${
-                    typingColor.toUpperCase() === swHex.toUpperCase()
-                      ? 'bg-dark-surface-container-highest ring-1 ring-white/20'
-                      : ''
-                  }`}
-                >
-                  <TextColorBarIcon color={swHex} />
-                </button>
-              ))}
+              <span className="h-4 w-px bg-dark-outline-variant/60 mx-0.5 shrink-0" aria-hidden="true" />
+              <button
+                type="button"
+                aria-label={`Text color ${typingColor}`}
+                title={`Apply text color (${typingColor})`}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  captureTypingSelection();
+                }}
+                onClick={() => execFormat('foreColor', typingColor)}
+                className="w-7 h-7 rounded-full flex items-center justify-center border border-white/25 hover:scale-105 transition-transform"
+                style={{ backgroundColor: typingColor }}
+              />
               <button
                 type="button"
                 aria-label="Highlight text"
@@ -2274,7 +3116,7 @@ export function NoteEditor({
               <button
                 type="button"
                 aria-label="Text and highlight colour picker"
-                title="Custom text & highlight colour"
+                title="Custom text & highlight colour wheel"
                 onMouseDown={(e) => {
                   e.preventDefault();
                   captureTypingSelection();
@@ -2285,32 +3127,6 @@ export function NoteEditor({
                 }}
                 className="w-5 h-5 mx-0.5 rounded-full rainbow-swatch border border-white/30 hover:scale-110 transition-transform"
               />
-              <button
-                type="button"
-                aria-label="Bold"
-                title="Bold"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  captureTypingSelection();
-                }}
-                onClick={() => execFormat('bold')}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
-              >
-                <Bold className="w-4 h-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Italic"
-                title="Italic"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  captureTypingSelection();
-                }}
-                onClick={() => execFormat('italic')}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
-              >
-                <Italic className="w-4 h-4" aria-hidden="true" />
-              </button>
             </div>
 
             <div className="flex items-center gap-gutter-xs shrink-0">
@@ -2397,23 +3213,52 @@ export function NoteEditor({
                 <ChevronDown className="w-4 h-4" aria-hidden="true" />
               </button>
 
-              <div className="px-gutter-md py-gutter-xs rounded-full border border-dark-outline-variant bg-dark-surface-container-low text-dark-primary flex items-center gap-gutter-sm whitespace-nowrap">
+              <div className="px-2 py-0.5 rounded-full border border-dark-outline-variant bg-dark-surface-container-low text-dark-primary flex items-center gap-1.5 whitespace-nowrap">
                 <button
                   type="button"
                   onMouseDown={(e) => e.preventDefault()}
                   onClick={cycleFontFamily}
-                  className="font-label text-label-md hover:text-dark-secondary"
+                  className="font-label text-label-md hover:text-dark-secondary px-1"
                 >
-                  Font
+                  {FONT_FAMILIES[fontIdx]?.split(' ')[0] ?? 'Font'}
                 </button>
                 <span className="h-3.5 w-px bg-dark-outline-variant" aria-hidden="true" />
                 <button
                   type="button"
+                  aria-label="Decrease font size"
                   onMouseDown={(e) => e.preventDefault()}
-                  onClick={cycleFontSize}
-                  className="font-mono text-mono-sm tabular-nums text-dark-primary hover:text-dark-secondary"
+                  onClick={() => applyFontSizePx(fontSizePx - 1)}
+                  className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-white/10"
                 >
-                  Size {FONT_SIZES[sizeIdx]}
+                  <Minus className="w-3 h-3" aria-hidden="true" />
+                </button>
+                <input
+                  type="number"
+                  aria-label="Font size in pixels"
+                  min={MIN_FONT_SIZE_PX}
+                  max={MAX_FONT_SIZE_PX}
+                  value={fontSizeInput}
+                  onMouseDown={() => captureTypingSelection()}
+                  onFocus={() => captureTypingSelection()}
+                  onChange={(e) => setFontSizeInput(e.target.value)}
+                  onBlur={() => applyFontSizePx(fontSizeInput)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      applyFontSizePx(fontSizeInput);
+                    }
+                  }}
+                  className="w-10 text-center bg-white/[0.06] rounded-md px-0.5 py-0.5 font-mono text-mono-sm tabular-nums text-dark-primary border border-transparent focus:border-ink-blue focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                />
+                <span className="font-mono text-[10px] text-dark-on-surface-variant">px</span>
+                <button
+                  type="button"
+                  aria-label="Increase font size"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => applyFontSizePx(fontSizePx + 1)}
+                  className="w-5 h-5 rounded-full flex items-center justify-center hover:bg-white/10"
+                >
+                  <Plus className="w-3 h-3" aria-hidden="true" />
                 </button>
               </div>
             </div>
@@ -2433,6 +3278,16 @@ export function NoteEditor({
                 className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Superscript className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Insert LaTeX equation"
+                title="Equation creator (LaTeX)"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => openEquationCreator()}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+              >
+                <Sigma className="w-4 h-4" aria-hidden="true" />
               </button>
               <button
                 type="button"
@@ -2613,69 +3468,223 @@ export function NoteEditor({
         </div>
       )}
 
+      {/* Floating Contextual Table Editor Toolbar */}
+      {mode === 'typing' && activeTableCtx && (
+        <div
+          role="toolbar"
+          aria-label="Table editing tools"
+          onMouseDown={(e) => e.preventDefault()}
+          className={`fixed left-1/2 -translate-x-1/2 z-30 max-w-[96vw] overflow-x-auto no-scrollbar flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-dark-surface-container/95 backdrop-blur-2xl border border-white/15 shadow-[0_14px_34px_rgba(0,0,0,0.55)] animate-menu-in ${
+            useThumbDock ? 'bottom-[138px]' : 'bottom-16 sm:bottom-6'
+          }`}
+        >
+          <span className="font-mono text-[10px] text-dark-on-surface-variant px-1.5 flex items-center gap-1 shrink-0">
+            <Table className="w-3 h-3 text-ink-blue" aria-hidden="true" />
+            Table
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              addTableRow(activeTableCtx, 'above');
+              saveTypingHtml();
+            }}
+            className="px-2 py-1 rounded-full text-[11px] font-label text-dark-on-surface hover:bg-white/10 whitespace-nowrap flex items-center gap-1"
+          >
+            <Rows2 className="w-3 h-3" aria-hidden="true" />+ Above
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              addTableRow(activeTableCtx, 'below');
+              saveTypingHtml();
+            }}
+            className="px-2 py-1 rounded-full text-[11px] font-label text-dark-on-surface hover:bg-white/10 whitespace-nowrap"
+          >
+            + Row
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              deleteTableRow(activeTableCtx);
+              saveTypingHtml();
+              setActiveTableCtx(null);
+            }}
+            className="px-2 py-1 rounded-full text-[11px] font-label text-ink-red/90 hover:bg-ink-red/10 whitespace-nowrap"
+          >
+            − Row
+          </button>
+          <span className="w-px h-4 bg-white/15" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => {
+              addTableColumn(activeTableCtx, 'left');
+              saveTypingHtml();
+            }}
+            className="px-2 py-1 rounded-full text-[11px] font-label text-dark-on-surface hover:bg-white/10 whitespace-nowrap flex items-center gap-1"
+          >
+            <Columns2 className="w-3 h-3" aria-hidden="true" />+ Left
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              addTableColumn(activeTableCtx, 'right');
+              saveTypingHtml();
+            }}
+            className="px-2 py-1 rounded-full text-[11px] font-label text-dark-on-surface hover:bg-white/10 whitespace-nowrap"
+          >
+            + Col
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              deleteTableColumn(activeTableCtx);
+              saveTypingHtml();
+              setActiveTableCtx(null);
+            }}
+            className="px-2 py-1 rounded-full text-[11px] font-label text-ink-red/90 hover:bg-ink-red/10 whitespace-nowrap"
+          >
+            − Col
+          </button>
+          <span className="w-px h-4 bg-white/15" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={() => {
+              toggleTableHeaderRow(activeTableCtx);
+              saveTypingHtml();
+            }}
+            className="px-2 py-1 rounded-full text-[11px] font-label text-ink-blue hover:bg-white/10 whitespace-nowrap"
+          >
+            Header
+          </button>
+          <button
+            type="button"
+            aria-label="Delete table"
+            onClick={() => {
+              deleteTable(activeTableCtx);
+              saveTypingHtml();
+              setActiveTableCtx(null);
+              onToast('Deleted table');
+            }}
+            className="w-7 h-7 rounded-full flex items-center justify-center text-ink-red hover:bg-ink-red/15 shrink-0"
+          >
+            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Floating Link Action Pill */}
+      {mode === 'typing' && activeLinkEl && (() => {
+        const safeHref = sanitizeHrefUrl(activeLinkEl.getAttribute('href') ?? '');
+        return (
+          <div
+            role="toolbar"
+            aria-label="Hyperlink actions"
+            className={`fixed left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-dark-surface-container/95 backdrop-blur-2xl border border-white/15 shadow-[0_14px_34px_rgba(0,0,0,0.55)] animate-menu-in ${
+              useThumbDock ? 'bottom-[138px]' : 'bottom-20'
+            }`}
+          >
+            <Link2 className="w-3.5 h-3.5 text-ink-blue shrink-0" aria-hidden="true" />
+            <span className="text-[11px] font-mono text-dark-on-surface-variant max-w-[180px] truncate">
+              {safeHref || activeLinkEl.getAttribute('href')}
+            </span>
+            {safeHref && (
+              <a
+                href={safeHref}
+                target={safeHref.startsWith('#') ? undefined : '_blank'}
+                rel="noopener noreferrer"
+                className="px-2 py-0.5 rounded-full text-[11px] font-label text-ink-blue hover:bg-white/10 flex items-center gap-1"
+              >
+                <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                Open
+              </a>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setLinkText(activeLinkEl.textContent ?? '');
+                setLinkUrl(activeLinkEl.getAttribute('href') ?? 'https://');
+                setOpenMenu('link');
+              }}
+              className="px-2 py-0.5 rounded-full text-[11px] font-label text-dark-on-surface hover:bg-white/10"
+            >
+              Edit
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const textNode = document.createTextNode(activeLinkEl.textContent ?? '');
+                activeLinkEl.parentNode?.replaceChild(textNode, activeLinkEl);
+                setActiveLinkEl(null);
+                saveTypingHtml();
+                onToast('Removed link');
+              }}
+              className="px-2 py-0.5 rounded-full text-[11px] font-label text-ink-red hover:bg-ink-red/10"
+            >
+              Remove
+            </button>
+          </div>
+        );
+      })()}
+
+      {/* Active In-App Eyedropper Banner */}
+      {eyedropperActive && (
+        <div className="fixed top-[120px] sm:top-[76px] left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-full bg-dark-surface-container/95 backdrop-blur-2xl border border-ink-blue/50 shadow-xl animate-menu-in">
+          <Pipette className="w-4 h-4 text-ink-blue" aria-hidden="true" />
+          <span className="font-label text-label-md text-dark-primary">
+            Tap anywhere on page to sample color
+          </span>
+          <button
+            type="button"
+            onClick={() => setEyedropperActive(false)}
+            className="px-2.5 py-0.5 rounded-full bg-white/10 text-dark-on-surface text-[11px] font-label hover:bg-white/20"
+          >
+            Cancel
+          </button>
+        </div>
+      )}
+
       {/* Full-Bleed Continuous Multi-Page Swipe/Scroll Workspace (scrolls under floating toolbar) */}
       <div
         ref={scrollViewportRef}
         data-editor-scroll="true"
-        onPointerDown={(e) => {
-          if (e.pointerType === 'touch') {
-            gestureMgrRef.current.onPointerDown(e.pointerId, e.clientX, e.clientY);
-          }
-        }}
-        onPointerMove={(e) => {
-          if (e.pointerType === 'touch' && gestureMgrRef.current.getTouchCount() >= 2) {
-            const next = gestureMgrRef.current.onPointerMove(
-              e.pointerId,
-              e.clientX,
-              e.clientY,
-              gesture,
-            );
-            if (next) {
-              setGesture(next);
-              setEditorZoom(next.scale);
-            }
-          }
-        }}
-        onPointerUp={(e) => {
-          if (e.pointerType === 'touch') {
-            gestureMgrRef.current.onPointerUp(e.pointerId);
-          }
-        }}
-        onPointerCancel={(e) => {
-          if (e.pointerType === 'touch') {
-            gestureMgrRef.current.onPointerUp(e.pointerId);
-          }
-        }}
-        onTouchStart={handleWorkspaceTouchStart}
-        onTouchMove={handleWorkspaceTouchMove}
-        onTouchEnd={finishPullGesture}
+        onTouchStart={canvasLocked ? undefined : handleWorkspaceTouchStart}
+        onTouchMove={canvasLocked ? undefined : handleWorkspaceTouchMove}
+        onTouchEnd={canvasLocked ? undefined : finishPullGesture}
         onTouchCancel={() => setPullClamped(0)}
         onWheel={(e) => {
-          if ((e.ctrlKey || e.metaKey) && Math.abs(e.deltaY) > 0) {
-            e.preventDefault();
-            applyEditorZoom(editorZoom + (e.deltaY < 0 ? EDITOR_ZOOM_STEP : -EDITOR_ZOOM_STEP));
-            return;
-          }
+          if (canvasLocked || e.ctrlKey || e.metaKey) return;
           handleWorkspaceWheel(e);
         }}
-        className={`w-full h-full flex-1 min-h-0 z-10 px-gutter-md sm:px-gutter-lg pt-20 sm:pt-[88px] pb-24 overscroll-contain ${
-          isHorizontalPages
-            ? 'overflow-x-auto overflow-y-auto snap-x snap-mandatory flex items-start gap-gutter-lg'
-            : Math.abs(editorZoom - 1) > 0.01
-              ? 'overflow-auto flex flex-col items-start gap-5'
-              : 'overflow-y-auto overflow-x-hidden flex flex-col items-center gap-5'
+        className={`w-full h-full flex-1 min-h-0 z-10 overscroll-contain ${
+          canvasLocked ? 'touch-none' : 'touch-pan-x touch-pan-y'
+        } ${
+          useThumbDock
+            ? 'pt-[calc(max(env(safe-area-inset-top,0px),10px)+54px)] pb-[calc(max(env(safe-area-inset-bottom,0px),10px)+142px)] px-2 sm:px-4'
+            : isLandscapeMobile
+              ? 'pt-[calc(max(env(safe-area-inset-top,0px),6px)+50px)] pb-[calc(max(env(safe-area-inset-bottom,0px),8px)+38px)] px-[max(env(safe-area-inset-left,0px),14px)] pr-[max(env(safe-area-inset-right,0px),14px)]'
+              : 'safe-editor-scroll-pad'
+        } ${
+          canvasLocked
+            ? `overflow-hidden flex flex-col gap-5 ${
+                Math.abs(editorZoom - 1) > 0.01 || isHorizontalPages ? 'items-start' : 'items-center'
+              }`
+            : isHorizontalPages
+              ? 'overflow-x-auto overflow-y-auto snap-x snap-mandatory flex items-start gap-gutter-lg'
+              : Math.abs(editorZoom - 1) > 0.01
+                ? 'overflow-auto flex flex-col items-start gap-5'
+                : 'overflow-y-auto overflow-x-hidden flex flex-col items-center gap-5'
         }`}
       >
         <div
           className={isHorizontalPages ? 'shrink-0' : 'w-full flex justify-center'}
           style={
-            Math.abs(editorZoom - 1) > 0.01 && zoomContentSize.width > 0
+            Math.abs(editorZoom - 1) > 0.01 && effectiveZoomBaseWidth > 0 && zoomContentSize.height > 0
               ? {
-                  width: `${Math.round(zoomContentSize.width * editorZoom)}px`,
+                  width: `${Math.round(effectiveZoomBaseWidth * editorZoom)}px`,
                   height: `${Math.round(zoomContentSize.height * editorZoom)}px`,
-                  minWidth: `${Math.round(zoomContentSize.width * editorZoom)}px`,
-                  marginLeft: 'auto',
-                  marginRight: 'auto',
+                  minWidth: `${Math.round(effectiveZoomBaseWidth * editorZoom)}px`,
+                  marginLeft: isHorizontalPages ? undefined : 'auto',
+                  marginRight: isHorizontalPages ? undefined : 'auto',
                 }
               : undefined
           }
@@ -2684,23 +3693,60 @@ export function NoteEditor({
             ref={zoomContentRef}
             className={
               isHorizontalPages
-                ? 'flex flex-nowrap gap-5 items-stretch max-w-none'
+                ? 'flex flex-nowrap gap-5 items-stretch max-w-none w-max'
                 : note.scrollDirection === 'two-page'
                   ? 'w-full max-w-6xl grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch'
                   : (note.pageOrientation ?? 'vertical') === 'horizontal'
-                    ? 'w-full max-w-6xl flex flex-col gap-5'
-                    : 'w-full max-w-4xl flex flex-col gap-5'
+                    ? 'w-full max-w-6xl flex flex-col gap-4'
+                    : 'w-full max-w-4xl flex flex-col gap-4'
             }
             style={
               Math.abs(editorZoom - 1) > 0.01
                 ? {
-                    width: zoomContentSize.width > 0 ? `${zoomContentSize.width}px` : undefined,
+                    width: isHorizontalPages
+                      ? 'max-content'
+                      : effectiveZoomBaseWidth > 0
+                        ? `${effectiveZoomBaseWidth}px`
+                        : undefined,
                     transform: `scale(${editorZoom})`,
                     transformOrigin: 'top left',
                   }
                 : undefined
             }
           >
+            {/* Separated Editable Note Title right ABOVE Page 1 (never inside top toolbar UI) */}
+            {!isHorizontalPages && (
+              <div
+                className={`w-full flex items-end justify-between gap-3 px-2 sm:px-3 pt-1 pb-1.5 border-b border-white/10 ${
+                  note.scrollDirection === 'two-page' ? 'lg:col-span-2' : ''
+                }`}
+              >
+                <input
+                  type="text"
+                  aria-label="Document title"
+                  value={note.title}
+                  placeholder="Untitled note"
+                  onChange={(e) => {
+                    const title = e.target.value;
+                    onUpdateNote(note.id, (prev) => ({ ...prev, title }));
+                  }}
+                  onBlur={(e) => {
+                    const title = e.target.value.trim() || 'Untitled note';
+                    if (title !== note.title) {
+                      onUpdateNote(note.id, (prev) => ({ ...prev, title }), { immediate: true });
+                    }
+                  }}
+                  className="flex-1 min-w-0 bg-transparent border-0 p-0 font-headline text-2xl sm:text-3xl font-bold tracking-tight text-dark-primary placeholder:text-dark-on-surface-variant/45 focus:outline-none"
+                />
+                <span className="shrink-0 font-mono text-[10px] sm:text-[11px] uppercase tracking-wider text-dark-on-surface-variant/65 pb-1">
+                  {saveStatus === 'saving'
+                    ? 'Saving...'
+                    : saveStatus === 'error'
+                      ? 'Save error'
+                      : `${note.pages.length} ${note.pages.length === 1 ? 'page' : 'pages'}`}
+                </span>
+              </div>
+            )}
             {note.pages.map((page, idx) => (
               <div
                 key={page.id}
@@ -2735,7 +3781,7 @@ export function NoteEditor({
                   canvasLocked={canvasLocked}
                   inkLayerVisible={inkLayerVisible}
                   fontFamily={FONT_FAMILIES[fontIdx]}
-                  fontSize={FONT_SIZES[sizeIdx]}
+                  fontSize={fontSizePx}
                   lineHeight={LINE_SPACINGS[spacingIdx]}
                   stylusSettings={stylusSettings}
                   saveStatus={saveStatus}
@@ -2754,6 +3800,59 @@ export function NoteEditor({
                   onDrawingStateChange={handleDrawingStateChange}
                   onToast={onToast}
                   onRegisterHandle={registerPageHandle}
+                  editorZoom={editorZoom}
+                  selectedAttachmentId={selectedAttachmentId}
+                  onSelectAttachment={setSelectedAttachmentId}
+                  onCropAttachment={(pIdx, att) => setCropTarget({ pageIndex: pIdx, att })}
+                  onCopyAttachment={(att) => {
+                    setAttachmentClipboard(att);
+                    onToast('Copied attachment (Ctrl+V to paste)');
+                  }}
+                  onCutAttachment={(pIdx, att) => {
+                    setAttachmentClipboard(att);
+                    setSelectedAttachmentId(null);
+                    onUpdateNote(
+                      note.id,
+                      (prev) => ({
+                        ...prev,
+                        pages: prev.pages.map((p, i) =>
+                          i === pIdx
+                            ? { ...p, attachments: p.attachments.filter((a) => a.id !== att.id) }
+                            : p,
+                        ),
+                      }),
+                      { immediate: true },
+                    );
+                    onToast('Cut attachment (Ctrl+V to paste)');
+                  }}
+                  onDuplicateAttachment={(pIdx, att) => void duplicateAttachment(pIdx, att)}
+                  onActiveTableChange={setActiveTableCtx}
+                  onActiveLinkChange={setActiveLinkEl}
+                  eyedropperActive={eyedropperActive}
+                  onEyedropperPick={(hex) => {
+                    setEyedropperActive(false);
+                    if (mode === 'typing') {
+                      if (typingColorTarget === 'highlight') {
+                        setTypingHighlightColor(hex);
+                        execFormat('hiliteColor', hex);
+                      } else {
+                        setTypingColor(hex);
+                        execFormat('foreColor', hex);
+                      }
+                    } else if (drawingTool === 'highlighter') {
+                      setHighlighterConfig((prev) => ({ ...prev, color: hex }));
+                    } else {
+                      setCurrentColor(hex);
+                    }
+                    onToast(`Picked color ${hex}`);
+                  }}
+                  onCopyStrokes={(strokes) => setStrokeClipboard(strokes)}
+                  onCutStrokes={(strokes) => {
+                    setStrokeClipboard(strokes);
+                    onToast(`Cut ${strokes.length} stroke(s)`);
+                  }}
+                  onEditEquation={(pIdx, eq) => openEquationCreator(eq, pIdx)}
+                  onTypingSnapshot={recordTypingSnapshot}
                 />
               </div>
             ))}
@@ -2845,46 +3944,480 @@ export function NoteEditor({
         </div>
       </div>
 
-      {/* Bottom-Right Floating Zoom Pill */}
-      <div
-        role="group"
-        aria-label="Page zoom controls"
-        className="fixed bottom-4 right-4 sm:bottom-6 sm:right-6 z-30 flex items-center gap-0.5 p-1 rounded-full bg-dark-surface-container/90 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 ring-1 ring-black/25 shadow-[0_14px_34px_-8px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)]"
-      >
-        <button
-          type="button"
-          aria-label="Zoom out"
-          title="Zoom out (Ctrl -)"
-          disabled={editorZoom <= MIN_EDITOR_ZOOM + 0.001}
-          onClick={() => applyEditorZoom(stepEditorZoom(editorZoom, 'out'))}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/[0.08] active:scale-95 transition-all disabled:opacity-35 disabled:pointer-events-none"
+      {/* ==================== DUAL-ROW THUMB DOCK (Mobile & One-Hand DeX Mode) ==================== */}
+      {useThumbDock && mode !== 'reading' && (
+        <div
+          role="toolbar"
+          aria-label={mode === 'stylus' ? 'Stylus thumb dock' : 'Typing thumb dock'}
+          className="fixed bottom-[max(env(safe-area-inset-bottom,0px),10px)] left-1/2 -translate-x-1/2 z-30 w-[min(96vw,520px)] flex flex-col items-stretch gap-2 pointer-events-none"
         >
-          <ZoomOut className="w-4 h-4" aria-hidden="true" />
-        </button>
-        <button
-          type="button"
-          aria-label="Reset zoom to 100%"
-          title="Tap to reset zoom to 100%"
-          onClick={() => applyEditorZoom(1)}
-          className={`px-2.5 h-8 rounded-full font-mono text-mono-sm tabular-nums transition-colors ${
-            Math.abs(editorZoom - 1) > 0.01
-              ? 'bg-ink-blue/20 text-ink-blue hover:bg-ink-blue/30'
-              : 'text-dark-primary hover:bg-white/[0.08]'
-          }`}
+          {/* UPPER ROW: High-density scrollable quick-property strip */}
+          {mode === 'stylus' ? (
+            <div className="pointer-events-auto flex items-center justify-between gap-1 h-11 px-2.5 rounded-full bg-dark-surface-container/88 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] overflow-x-auto no-scrollbar">
+              {/* Swatches + Color Wheel */}
+              <div className="flex items-center gap-1.5 shrink-0 pl-0.5">
+                {toolbarSwatches.map((hex, slotIdx) => {
+                  const activeHex =
+                    drawingTool === 'highlighter'
+                      ? highlighterConfig.color
+                      : drawingTool === 'tape'
+                        ? tapeConfig.color
+                        : currentColor;
+                  const isActive =
+                    activeColorSlot === slotIdx && activeHex.toUpperCase() === hex.toUpperCase();
+                  return (
+                    <button
+                      key={`${slotIdx}-${hex}`}
+                      type="button"
+                      aria-label={`Color swatch ${slotIdx + 1}: ${hex}`}
+                      onClick={() => {
+                        setActiveColorSlot(slotIdx);
+                        if (drawingTool === 'highlighter') {
+                          setHighlighterConfig((prev) => ({ ...prev, color: hex }));
+                        } else if (drawingTool === 'tape') {
+                          setTapeConfig((prev) => ({ ...prev, mode: 'color', pattern: 'solid', color: hex }));
+                        } else {
+                          setCurrentColor(hex);
+                        }
+                      }}
+                      className={`w-[22px] h-[22px] rounded-full shrink-0 transition-transform active:scale-90 ${
+                        isActive ? 'ring-2 ring-white ring-offset-1 ring-offset-dark-surface-container scale-105' : 'border border-white/25'
+                      }`}
+                      style={{ backgroundColor: hex }}
+                    />
+                  );
+                })}
+                <button
+                  type="button"
+                  aria-label="Open color wheel picker"
+                  onClick={() => setOpenMenu((m) => (m === 'colour' ? null : 'colour'))}
+                  className="w-[22px] h-[22px] rounded-full rainbow-swatch border border-white/30 shrink-0 hover:scale-105 transition-transform"
+                />
+              </div>
+
+              <span className="w-px h-4 bg-white/12 shrink-0" aria-hidden="true" />
+
+              {/* Lock Zoom/Scroll + Compact Zoom (Undo/Redo now fixed in top header for both modes) */}
+              <div className="flex items-center gap-0.5 shrink-0">
+                <button
+                  type="button"
+                  aria-label={canvasLocked ? 'Unlock zoom & scroll' : 'Lock zoom & scroll'}
+                  onClick={() => {
+                    setCanvasLocked((v) => !v);
+                    onToast(
+                      canvasLocked
+                        ? 'Zoom & scroll unlocked'
+                        : 'Zoom & scroll locked — drawing stays enabled',
+                    );
+                  }}
+                  className={`w-7 h-7 rounded-full flex items-center justify-center ${
+                    canvasLocked ? 'bg-ink-blue/20 text-ink-blue' : 'text-dark-on-surface hover:bg-white/10'
+                  }`}
+                >
+                  {canvasLocked ? <Lock className="w-3.5 h-3.5" aria-hidden="true" /> : <Unlock className="w-3.5 h-3.5" aria-hidden="true" />}
+                </button>
+                <button
+                  type="button"
+                  aria-label="Zoom out"
+                  onClick={() => applyEditorZoom(stepEditorZoom(editorZoom, 'out'))}
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-primary hover:bg-white/10"
+                >
+                  <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Reset zoom to 100%"
+                  onClick={() => applyEditorZoom(1)}
+                  className="px-1 h-6 rounded-full font-mono text-[10px] tabular-nums text-dark-primary hover:bg-white/10"
+                >
+                  {Math.round(editorZoom * 100)}%
+                </button>
+                <button
+                  type="button"
+                  aria-label="Zoom in"
+                  onClick={() => applyEditorZoom(stepEditorZoom(editorZoom, 'in'))}
+                  className="w-6 h-6 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:text-dark-primary hover:bg-white/10"
+                >
+                  <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          ) : (
+            showTypingStyleRow && (
+              <div
+                onMouseDown={(e) => e.preventDefault()}
+                className="pointer-events-auto flex items-center gap-1.5 h-11 px-2.5 rounded-full bg-dark-surface-container/88 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] overflow-x-auto no-scrollbar"
+              >
+                <button
+                  type="button"
+                  onClick={cycleHeading}
+                  className="px-2.5 h-7 rounded-full bg-white/[0.06] border border-white/10 text-[12px] font-label text-dark-primary flex items-center gap-1 whitespace-nowrap shrink-0"
+                >
+                  {HEADINGS[headingIdx]?.label ?? 'Body'}
+                  <ChevronDown className="w-3 h-3 opacity-70" aria-hidden="true" />
+                </button>
+                <div className="flex items-center gap-0.5 px-1.5 h-7 rounded-full bg-white/[0.06] border border-white/10 shrink-0">
+                  <button
+                    type="button"
+                    aria-label="Decrease font size"
+                    onClick={() => applyFontSizePx(fontSizePx - 1)}
+                    className="w-5 h-5 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/10"
+                  >
+                    <Minus className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                  <input
+                    type="number"
+                    aria-label="Font size"
+                    min={MIN_FONT_SIZE_PX}
+                    max={MAX_FONT_SIZE_PX}
+                    value={fontSizeInput}
+                    onMouseDown={() => captureTypingSelection()}
+                    onFocus={() => captureTypingSelection()}
+                    onChange={(e) => setFontSizeInput(e.target.value)}
+                    onBlur={() => applyFontSizePx(fontSizeInput)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        applyFontSizePx(fontSizeInput);
+                      }
+                    }}
+                    className="w-9 text-center bg-transparent font-mono text-[11px] tabular-nums text-dark-primary focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase font size"
+                    onClick={() => applyFontSizePx(fontSizePx + 1)}
+                    className="w-5 h-5 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/10"
+                  >
+                    <Plus className="w-3 h-3" aria-hidden="true" />
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Cycle font family"
+                  onClick={cycleFontFamily}
+                  className="px-2 h-7 rounded-full bg-white/[0.06] border border-white/10 text-[11px] font-label text-dark-on-surface whitespace-nowrap shrink-0"
+                >
+                  {FONT_FAMILIES[fontIdx]?.split(' ')[0] ?? 'Font'}
+                </button>
+                <span className="w-px h-4 bg-white/12 shrink-0" aria-hidden="true" />
+                <button type="button" aria-label="Bold" onClick={() => execFormat('bold')} className="w-7 h-7 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/10 shrink-0">
+                  <Bold className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button type="button" aria-label="Italic" onClick={() => execFormat('italic')} className="w-7 h-7 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/10 shrink-0">
+                  <Italic className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button type="button" aria-label="Underline" onClick={() => execFormat('underline')} className="w-7 h-7 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/10 shrink-0">
+                  <Underline className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <span className="w-px h-4 bg-white/12 shrink-0" aria-hidden="true" />
+                <button
+                  type="button"
+                  aria-label={`Text color ${typingColor}`}
+                  onClick={() => execFormat('foreColor', typingColor)}
+                  className="w-6 h-6 rounded-full shrink-0 border border-white/25"
+                  style={{ backgroundColor: typingColor }}
+                />
+                <button
+                  type="button"
+                  aria-label="Highlight text"
+                  onClick={() => execFormat('hiliteColor', typingHighlightColor)}
+                  className="w-6 h-6 rounded-full flex items-center justify-center shrink-0 border border-white/15"
+                  style={{ backgroundColor: typingHighlightColor, color: '#131313' }}
+                >
+                  <HighlighterToolIcon className="w-3 h-3" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Text and highlight colour picker"
+                  onClick={() => {
+                    captureTypingSelection();
+                    setOpenMenu((m) => (m === 'colour' ? null : 'colour'));
+                  }}
+                  className="w-6 h-6 rounded-full rainbow-swatch border border-white/30 shrink-0"
+                />
+                <button type="button" aria-label="Text alignment" onClick={cycleAlign} className="w-7 h-7 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/10 shrink-0">
+                  {alignMode === 'center' ? <AlignCenter className="w-3.5 h-3.5" /> : alignMode === 'right' ? <AlignRight className="w-3.5 h-3.5" /> : <AlignLeft className="w-3.5 h-3.5" />}
+                </button>
+                <button type="button" aria-label="Superscript" onClick={() => execFormat('superscript')} className="w-7 h-7 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/10 shrink-0">
+                  <Superscript className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button type="button" aria-label="Insert LaTeX equation" onClick={() => openEquationCreator()} className="w-7 h-7 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/10 shrink-0">
+                  <Sigma className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button type="button" aria-label="Insert table" onClick={insertTable} className="w-7 h-7 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/10 shrink-0">
+                  <Table className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+                <button type="button" aria-label="Insert link" onClick={() => setOpenMenu((m) => (m === 'link' ? null : 'link'))} className="w-7 h-7 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/10 shrink-0">
+                  <Link2 className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            )
+          )}
+
+          {/* LOWER ROW: Main frosted glass action dock (horizontally scrollable for maximum tools) */}
+          <div className="pointer-events-auto flex items-center gap-1 h-[54px] px-1.5 rounded-full bg-dark-surface-container/92 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 shadow-[0_18px_46px_-10px_rgba(0,0,0,0.75),inset_0_1px_0_rgba(255,255,255,0.12)]">
+            {mode === 'stylus' ? (
+              <>
+                <div className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+                  <button
+                    type="button"
+                    aria-label="Pen tool"
+                    onClick={() => {
+                      if (drawingTool === 'pen') setOpenMenu((m) => (m === 'pen' ? null : 'pen'));
+                      else setDrawingTool('pen');
+                    }}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                      drawingTool === 'pen' ? 'bg-white/12 text-ink-red ring-1 ring-white/15' : 'text-dark-on-surface hover:bg-white/10'
+                    }`}
+                  >
+                    <PenStyleIcon penType={penType} className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Highlighter tool"
+                    onClick={() => {
+                      if (drawingTool === 'highlighter') setOpenMenu((m) => (m === 'highlighter' ? null : 'highlighter'));
+                      else setDrawingTool('highlighter');
+                    }}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                      drawingTool === 'highlighter' ? 'bg-white/12 text-ink-yellow ring-1 ring-white/15' : 'text-dark-on-surface hover:bg-white/10'
+                    }`}
+                  >
+                    <HighlighterToolIcon className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Eraser tool"
+                    onClick={() => {
+                      if (drawingTool === 'eraser') setOpenMenu((m) => (m === 'eraser' ? null : 'eraser'));
+                      else setDrawingTool('eraser');
+                    }}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                      drawingTool === 'eraser' ? 'bg-white/12 text-dark-primary ring-1 ring-white/15' : 'text-dark-on-surface hover:bg-white/10'
+                    }`}
+                  >
+                    <EraserToolIcon className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Lasso select"
+                    onClick={() => setDrawingTool('lasso')}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                      drawingTool === 'lasso' ? 'bg-white/12 text-ink-blue ring-1 ring-white/15' : 'text-dark-on-surface hover:bg-white/10'
+                    }`}
+                  >
+                    <LassoSelectIcon className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Laser pointer"
+                    onClick={() => {
+                      if (drawingTool === 'laser') setOpenMenu((m) => (m === 'laser' ? null : 'laser'));
+                      else setDrawingTool('laser');
+                    }}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                      drawingTool === 'laser' ? 'bg-white/12 text-ink-red ring-1 ring-white/15' : 'text-dark-on-surface hover:bg-white/10'
+                    }`}
+                  >
+                    <LaserPointerIcon className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Tape tool"
+                    onClick={() => {
+                      if (drawingTool === 'tape') setOpenMenu((m) => (m === 'tape' ? null : 'tape'));
+                      else setDrawingTool('tape');
+                    }}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                      drawingTool === 'tape' ? 'bg-white/12 text-ink-yellow ring-1 ring-white/15' : 'text-dark-on-surface hover:bg-white/10'
+                    }`}
+                  >
+                    <MaskingTapeIcon className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Shapes"
+                    onClick={() => setOpenMenu((m) => (m === 'shapes' ? null : 'shapes'))}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-all ${
+                      drawingTool === 'shape' ? 'bg-white/12 text-ink-blue ring-1 ring-white/15' : 'text-dark-on-surface hover:bg-white/10'
+                    }`}
+                  >
+                    <Shapes className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Insert LaTeX equation"
+                    onClick={() => openEquationCreator()}
+                    className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-white/10"
+                  >
+                    <Sigma className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Attach"
+                    onClick={() => setOpenMenu((m) => (m === 'attach' ? null : 'attach'))}
+                    className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-white/10"
+                  >
+                    <Paperclip className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Record audio"
+                    onClick={() => void toggleRecording()}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                      isRecording ? 'bg-ink-red/20 text-ink-red animate-pulse' : 'text-dark-on-surface hover:bg-white/10'
+                    }`}
+                  >
+                    <Mic className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="shrink-0 flex items-center gap-0.5 pl-1 border-l border-white/12">
+                  <button
+                    type="button"
+                    aria-label="Page sorter"
+                    onClick={() => setPageSorterOpen((v) => !v)}
+                    className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-white/10"
+                  >
+                    <FileStack className="w-4.5 h-4.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="More options"
+                    onClick={() => setOpenMenu((m) => (m === 'more' ? null : 'more'))}
+                    className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-white/10"
+                  >
+                    <MoreVertical className="w-4.5 h-4.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </>
+            ) : (
+              <>
+                <div className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+                  <button
+                    type="button"
+                    aria-label="Toggle text formatting row"
+                    aria-pressed={showTypingStyleRow}
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => setShowTypingStyleRow((v) => !v)}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 font-title text-[15px] font-bold transition-all ${
+                      showTypingStyleRow ? 'bg-white/12 text-dark-primary ring-1 ring-white/15' : 'text-dark-on-surface-variant hover:bg-white/10'
+                    }`}
+                  >
+                    Aa
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Insert checklist item"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={insertChecklistItem}
+                    className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-white/10"
+                  >
+                    <CheckSquare className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Bullet list"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => execFormat('insertUnorderedList')}
+                    className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-white/10"
+                  >
+                    <List className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Numbered list"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => execFormat('insertOrderedList')}
+                    className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-white/10"
+                  >
+                    <ListOrdered className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Attach"
+                    onClick={() => setOpenMenu((m) => (m === 'attach' ? null : 'attach'))}
+                    className="w-10 h-10 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-white/10"
+                  >
+                    <Paperclip className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Record audio"
+                    onClick={() => void toggleRecording()}
+                    className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 ${
+                      isRecording ? 'bg-ink-red/20 text-ink-red animate-pulse' : 'text-dark-on-surface hover:bg-white/10'
+                    }`}
+                  >
+                    <Mic className="w-5 h-5" aria-hidden="true" />
+                  </button>
+                </div>
+                <div className="shrink-0 flex items-center gap-0.5 pl-1 border-l border-white/12">
+                  <button
+                    type="button"
+                    aria-label="Page sorter"
+                    onClick={() => setPageSorterOpen((v) => !v)}
+                    className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-white/10"
+                  >
+                    <FileStack className="w-[18px] h-[18px]" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="More options"
+                    onClick={() => setOpenMenu((m) => (m === 'more' ? null : 'more'))}
+                    className="w-9 h-9 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-white/10"
+                  >
+                    <MoreVertical className="w-[18px] h-[18px]" aria-hidden="true" />
+                  </button>
+                </div>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom-Right Floating Zoom Pill (Full DeX desktop mode or Reading mode) */}
+      {(!useThumbDock || mode === 'reading') && (
+        <div
+          role="group"
+          aria-label="Page zoom controls"
+          className="fixed safe-bottom-right z-30 flex items-center gap-0.5 p-1 rounded-full bg-dark-surface-container/90 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 ring-1 ring-black/25 shadow-[0_14px_34px_-8px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.12)]"
         >
-          {Math.round(editorZoom * 100)}%
-        </button>
-        <button
-          type="button"
-          aria-label="Zoom in"
-          title="Zoom in (Ctrl +)"
-          disabled={editorZoom >= MAX_EDITOR_ZOOM - 0.001}
-          onClick={() => applyEditorZoom(stepEditorZoom(editorZoom, 'in'))}
-          className="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/[0.08] active:scale-95 transition-all disabled:opacity-35 disabled:pointer-events-none"
-        >
-          <ZoomIn className="w-4 h-4" aria-hidden="true" />
-        </button>
-      </div>
+          <button
+            type="button"
+            aria-label="Zoom out"
+            title="Zoom out (Ctrl -)"
+            disabled={editorZoom <= MIN_EDITOR_ZOOM + 0.001}
+            onClick={() => applyEditorZoom(stepEditorZoom(editorZoom, 'out'))}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/[0.08] active:scale-95 transition-all disabled:opacity-35 disabled:pointer-events-none"
+          >
+            <ZoomOut className="w-4 h-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            aria-label="Reset zoom to 100%"
+            title="Tap to reset zoom to 100%"
+            onClick={() => applyEditorZoom(1)}
+            className={`px-2.5 h-8 rounded-full font-mono text-mono-sm tabular-nums transition-colors ${
+              Math.abs(editorZoom - 1) > 0.01
+                ? 'bg-ink-blue/20 text-ink-blue hover:bg-ink-blue/30'
+                : 'text-dark-primary hover:bg-white/[0.08]'
+            }`}
+          >
+            {Math.round(editorZoom * 100)}%
+          </button>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            title="Zoom in (Ctrl +)"
+            disabled={editorZoom >= MAX_EDITOR_ZOOM - 0.001}
+            onClick={() => applyEditorZoom(stepEditorZoom(editorZoom, 'in'))}
+            className="w-8 h-8 rounded-full flex items-center justify-center text-dark-primary hover:bg-white/[0.08] active:scale-95 transition-all disabled:opacity-35 disabled:pointer-events-none"
+          >
+            <ZoomIn className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
 
       {/* ==================== Popovers & Modals ==================== */}
       {((openMenu !== null && openMenu !== 'camera') || pageSorterOpen) && (
@@ -2971,6 +4504,13 @@ export function NoteEditor({
           >
             Insert into note
           </button>
+          <button
+            type="button"
+            onClick={() => openEquationCreator()}
+            className="w-full py-2 rounded-full bg-white/[0.08] border border-white/12 text-dark-primary font-label text-label-md hover:bg-white/[0.14] transition-all"
+          >
+            Open LaTeX Equation Creator
+          </button>
         </div>
       )}
 
@@ -3004,28 +4544,39 @@ export function NoteEditor({
             className="w-full px-3 py-2 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant/60 text-body-md text-dark-primary focus:outline-none focus:border-ink-blue"
           />
           <input
-            type="url"
+            type="text"
             value={linkUrl}
             onChange={(e) => setLinkUrl(e.target.value)}
-            placeholder="https://example.com"
+            placeholder="https://example.com, mailto:..., or #page-1"
             className="w-full px-3 py-2 rounded-xl bg-dark-surface-container-low border border-dark-outline-variant/60 text-body-md text-dark-primary focus:outline-none focus:border-ink-blue"
           />
           <button
             type="button"
             onClick={() => {
-              if (!/^https?:\/\//i.test(linkUrl)) {
-                onToast('Enter a valid http(s) URL');
+              const safeUrl = sanitizeHrefUrl(linkUrl);
+              if (!safeUrl) {
+                onToast('Enter a valid https://, mailto:, or #anchor URL');
                 return;
               }
-              const safeLabel = (linkText || linkUrl).replace(/[<>]/g, '');
-              execFormat('insertHTML', `<a href="${encodeURI(linkUrl)}" target="_blank" rel="noopener noreferrer">${safeLabel}</a> `);
+              const safeLabel = (linkText || safeUrl).replace(/[<>]/g, '');
+              if (activeLinkEl) {
+                activeLinkEl.setAttribute('href', safeUrl);
+                activeLinkEl.textContent = safeLabel;
+                setActiveLinkEl(null);
+                saveTypingHtml();
+                onToast('Updated link');
+              } else {
+                const targetAttr = safeUrl.startsWith('#') ? '' : ' target="_blank" rel="noopener noreferrer"';
+                execFormat('insertHTML', `<a href="${safeUrl}"${targetAttr}>${safeLabel}</a> `);
+                onToast('Inserted link');
+              }
               setLinkText('');
               setLinkUrl('https://');
               setOpenMenu(null);
             }}
             className="w-full py-2 rounded-full bg-ink-blue text-dark-surface-container font-label text-label-md hover:brightness-110 transition-all"
           >
-            Insert
+            {activeLinkEl ? 'Update link' : 'Insert link'}
           </button>
         </div>
       )}
@@ -3094,9 +4645,20 @@ export function NoteEditor({
               immediate: true,
             })
           }
-          onToggleLock={() =>
-            onUpdateNote(note.id, (prev) => ({ ...prev, locked: !prev.locked }), { immediate: true })
-          }
+          onToggleLock={() => {
+            if (!note.locked && !lockPolicy.enabled && onUpdateLockPolicy) {
+              setLockSecurityOpen(true);
+              onToast('Set up a password or biometric to lock notes');
+              return;
+            }
+            const nextLocked = !note.locked;
+            onUpdateNote(note.id, (prev) => ({ ...prev, locked: nextLocked }), { immediate: true });
+            onToast(
+              nextLocked
+                ? 'Note locked — password/biometric required to open'
+                : 'Note unlocked',
+            );
+          }}
           onShare={() => void handleShare()}
           onPrint={() => window.print()}
           onDelete={() => {
@@ -3133,6 +4695,8 @@ export function NoteEditor({
                     : currentColor
           }
           toolbarSwatches={mode === 'typing' ? typingSwatches : toolbarSwatches}
+          activeSlotIndex={activeColorSlot}
+          onSelectSlot={setActiveColorSlot}
           onReplaceToolbarSwatch={(slotIdx, nextHex) => {
             if (mode === 'typing') {
               setTypingSwatches((prev) => replaceColorSwatchSlot(prev, slotIdx, nextHex));
@@ -3158,6 +4722,10 @@ export function NoteEditor({
           }}
           typingColorTarget={mode === 'typing' ? typingColorTarget : undefined}
           onChangeTypingColorTarget={mode === 'typing' ? setTypingColorTarget : undefined}
+          onRequestCanvasEyedropper={() => {
+            setOpenMenu(null);
+            setEyedropperActive(true);
+          }}
           onCancel={() => setOpenMenu(null)}
           onDone={(hex) => {
             if (mode === 'typing') {
@@ -3275,6 +4843,9 @@ export function NoteEditor({
         <PageSorterDrawer
           pages={note.pages}
           activePageIndex={activePageIdx}
+          attachmentUrls={attachmentUrls}
+          pageBackground={note.pageBackground}
+          pageTemplate={note.pageTemplate}
           onSelectPage={(idx) => {
             onUpdateNote(
               note.id,
@@ -3381,6 +4952,64 @@ export function NoteEditor({
           onClose={() => setPageSettingsOpen(false)}
         />
       )}
+
+      {/* High-Resolution PDF Import Progress Screen */}
+      {pdfModalProgress?.active && (
+        <PdfImportModal
+          fileName={pdfModalProgress.fileName}
+          currentPage={pdfModalProgress.currentPage}
+          totalPages={pdfModalProgress.totalPages}
+        />
+      )}
+
+      {/* Interactive Image Crop Editor */}
+      {cropTarget && attachmentUrls.get(cropTarget.att.id) && (
+        <ImageCropModal
+          imageUrl={attachmentUrls.get(cropTarget.att.id)!}
+          fileName={cropTarget.att.name}
+          initialCrop={cropTarget.att.crop}
+          onClose={() => setCropTarget(null)}
+          onApply={(blob, crop) =>
+            void applyCroppedAttachment(cropTarget.pageIndex, cropTarget.att, blob, crop)
+          }
+        />
+      )}
+
+      {/* Note Lock Security Setup Modal */}
+      {lockSecurityOpen && onUpdateLockPolicy && (
+        <LockSecurityModal
+          policy={lockPolicy}
+          onSavePolicy={(next) => {
+            onUpdateLockPolicy(next);
+            if (next.enabled && !note.locked) {
+              onUpdateNote(note.id, (prev) => ({ ...prev, locked: true }), { immediate: true });
+            }
+          }}
+          onToast={onToast}
+          onClose={() => setLockSecurityOpen(false)}
+        />
+      )}
+
+      {/* Subtle shortcut button hint when locked */}
+      {note.locked && onUpdateLockPolicy && (
+        <button
+          type="button"
+          onClick={() => setLockSecurityOpen(true)}
+          aria-label="Note lock security settings"
+          className="fixed bottom-4 left-4 z-20 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-dark-surface-container/90 backdrop-blur-xl border border-ink-blue/35 text-ink-blue font-label text-[11px] hover:bg-dark-surface-container-highest transition-colors"
+        >
+          <Shield className="w-3.5 h-3.5" aria-hidden="true" />
+          Locked
+        </button>
+      )}
+      {/* LaTeX Equation Creator & Editor */}
+      <EquationModal
+        open={equationModalState.open}
+        initialEquation={equationModalState.equation}
+        onClose={() => setEquationModalState((s) => ({ ...s, open: false, equation: null }))}
+        onSave={handleSaveEquation}
+        onDelete={handleDeleteEquation}
+      />
     </div>
   );
 }

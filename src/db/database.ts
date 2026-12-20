@@ -130,12 +130,13 @@ export async function loadWorkspaceFromDB(): Promise<WorkspaceSnapshot> {
     await tx.done;
   }
 
-  const [notes, folders, lastOpenedId, darkMode, stylusSettings] = await Promise.all([
+  const [notes, folders, lastOpenedId, darkMode, stylusSettings, lockPolicy] = await Promise.all([
     db.getAll('notes'),
     db.getAll('folders'),
     db.get('meta', 'lastOpenedId') as Promise<string | null | undefined>,
     db.get('meta', 'darkMode') as Promise<boolean | undefined>,
     db.get('meta', 'stylusSettings') as Promise<StylusSettings | undefined>,
+    db.get('meta', 'lockPolicy') as Promise<import('../utils/noteSecurity').NoteLockPolicy | undefined>,
   ]);
 
   return {
@@ -144,6 +145,7 @@ export async function loadWorkspaceFromDB(): Promise<WorkspaceSnapshot> {
     lastOpenedId: lastOpenedId ?? notes[0]?.id ?? null,
     darkMode: darkMode ?? true,
     stylusSettings: { ...DEFAULT_STYLUS_SETTINGS, ...(stylusSettings ?? {}) },
+    lockPolicy,
   };
 }
 

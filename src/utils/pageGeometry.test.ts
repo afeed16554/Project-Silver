@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   clampEditorZoom,
+  computeZoomAnchoredScroll,
   getPageLayoutMetrics,
   inferPageMetricsFromDimensions,
   mapClientPointToLogicalCanvas,
@@ -10,6 +11,7 @@ import {
   PAGE_SIZE_PRESETS,
   pruneMissingSelectedIds,
   replaceColorSwatchSlot,
+  resolveZoomBaseWidth,
   stepEditorZoom,
   toggleSelectedNoteId,
 } from './pageGeometry';
@@ -81,6 +83,43 @@ test('clampEditorZoom and stepEditorZoom enforce zoom boundaries and clean incre
   assert.equal(stepEditorZoom(1, 'out'), 0.85);
   assert.equal(stepEditorZoom(MAX_EDITOR_ZOOM, 'in'), MAX_EDITOR_ZOOM);
   assert.equal(stepEditorZoom(MIN_EDITOR_ZOOM, 'out'), MIN_EDITOR_ZOOM);
+});
+
+test('computeZoomAnchoredScroll keeps focal content point pinned when zooming in and out', () => {
+  // Desktop 1280px viewport, centered 896px page, zoom 1.0 -> 1.5 around viewport center (640, 400)
+  const zoomedIn = computeZoomAnchoredScroll({
+    oldScale: 1,
+    newScale: 1.5,
+    scrollLeft: 0,
+    scrollTop: 500,
+    viewportClientWidth: 1280,
+    viewportClientHeight: 800,
+    unscaledContentWidth: 896,
+    padLeft: 0,
+    padTop: 80,
+  });
+  assert.equal(zoomedIn.scrollLeft, 32);
+  assert.equal(zoomedIn.scrollTop, 910);
+
+  // Zooming back out returns cleanly to exact original scrollLeft/scrollTop
+  const zoomedOut = computeZoomAnchoredScroll({
+    oldScale: 1.5,
+    newScale: 1,
+    scrollLeft: zoomedIn.scrollLeft,
+    scrollTop: zoomedIn.scrollTop,
+    viewportClientWidth: 1280,
+    viewportClientHeight: 800,
+    unscaledContentWidth: 896,
+    padLeft: 0,
+    padTop: 80,
+  });
+  assert.equal(zoomedOut.scrollLeft, 0);
+  assert.equal(zoomedOut.scrollTop, 500);
+});
+
+test('resolveZoomBaseWidth clamps available width cleanly to page max-width cap', () => {
+  assert.equal(resolveZoomBaseWidth(1256, 896), 896);
+  assert.equal(resolveZoomBaseWidth(366, 896), 366);
 });
 
 test('mapClientPointToLogicalCanvas unscales CSS zoomed coordinates back into canvas coordinates', () => {

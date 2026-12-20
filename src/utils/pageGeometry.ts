@@ -171,6 +171,55 @@ export function stepEditorZoom(
   return clampEditorZoom(current + delta);
 }
 
+/**
+ * Computes new scrollLeft/scrollTop after a zoom transition so the visual point
+ * beneath (focalViewportX, focalViewportY) stays anchored in place without jumping.
+ */
+export function computeZoomAnchoredScroll(params: {
+  oldScale: number;
+  newScale: number;
+  scrollLeft: number;
+  scrollTop: number;
+  viewportClientWidth: number;
+  viewportClientHeight: number;
+  unscaledContentWidth: number;
+  padLeft?: number;
+  padRight?: number;
+  padTop?: number;
+  focalViewportX?: number;
+  focalViewportY?: number;
+}): { scrollLeft: number; scrollTop: number } {
+  const oldScale = params.oldScale > 0.05 ? params.oldScale : 1;
+  const newScale = params.newScale > 0.05 ? params.newScale : 1;
+  const padLeft = params.padLeft ?? 0;
+  const padRight = params.padRight ?? padLeft;
+  const padTop = params.padTop ?? 0;
+  const innerW = Math.max(1, params.viewportClientWidth - padLeft - padRight);
+  const fx = params.focalViewportX ?? params.viewportClientWidth / 2;
+  const fy = params.focalViewportY ?? params.viewportClientHeight / 2;
+
+  const oldOffsetX =
+    padLeft + Math.max(0, (innerW - params.unscaledContentWidth * oldScale) / 2);
+  const newOffsetX =
+    padLeft + Math.max(0, (innerW - params.unscaledContentWidth * newScale) / 2);
+
+  const contentX = (params.scrollLeft + fx - oldOffsetX) / oldScale;
+  const contentY = (params.scrollTop + fy - padTop) / oldScale;
+
+  return {
+    scrollLeft: Math.max(0, Math.round(newOffsetX + contentX * newScale - fx)),
+    scrollTop: Math.max(0, Math.round(padTop + contentY * newScale - fy)),
+  };
+}
+
+export function resolveZoomBaseWidth(
+  viewportInnerWidth: number,
+  maxCapPx: number,
+): number {
+  const safeInner = Math.max(240, Math.round(viewportInnerWidth));
+  return Math.min(safeInner, maxCapPx);
+}
+
 export function mapClientPointToLogicalCanvas(
   clientX: number,
   clientY: number,

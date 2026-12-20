@@ -73,9 +73,10 @@ import type {
   TapePattern,
 } from '../types';
 import { PAGE_SIZE_PRESETS } from '../utils/pageGeometry';
-import { computeStrokesViewBox } from '../utils/previewHtml';
+import { ColorWheelPicker, type ColorWheelMode } from './ColorWheelPicker';
 import { DismissBackdrop } from './DismissBackdrop';
 import { StickerIcon } from './NoteThumbnail';
+import { PageSorterPreview } from './PageSorterPreview';
 import {
   EraserToolIcon,
   HighlighterToolIcon,
@@ -647,6 +648,9 @@ export function AttachMenuPopover({
 export function PageSorterDrawer({
   pages,
   activePageIndex,
+  attachmentUrls,
+  pageBackground,
+  pageTemplate,
   onSelectPage,
   onAddPage,
   onDuplicatePage,
@@ -662,6 +666,9 @@ export function PageSorterDrawer({
 }: {
   pages: NotePage[];
   activePageIndex: number;
+  attachmentUrls?: Map<string, string>;
+  pageBackground?: PageBackgroundId;
+  pageTemplate?: PageTemplate;
   onSelectPage: (index: number) => void;
   onAddPage: () => void;
   onDuplicatePage: (index: number) => void;
@@ -694,7 +701,7 @@ export function PageSorterDrawer({
   return (
     <aside
       aria-label="Page sorter"
-      className="fixed top-[74px] sm:top-[82px] left-4 sm:left-6 bottom-6 z-40 w-[min(90vw,320px)] rounded-[24px] bg-dark-surface-container/92 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 ring-1 ring-black/25 p-4 flex flex-col gap-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] animate-menu-in"
+      className="fixed top-[74px] sm:top-[82px] left-2 right-2 sm:right-auto sm:left-6 bottom-4 sm:bottom-6 z-40 sm:w-[340px] max-w-[calc(100vw-16px)] rounded-[24px] bg-dark-surface-container/94 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 ring-1 ring-black/25 p-4 flex flex-col gap-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] animate-menu-in"
     >
       <header className="flex items-center justify-between gap-gutter-sm">
         <span className="font-mono text-mono-sm tabular-nums text-dark-primary">
@@ -755,7 +762,6 @@ export function PageSorterDrawer({
       <div className="grid grid-cols-2 gap-gutter-md overflow-y-auto pr-gutter-xs flex-1 content-start">
         {visibleEntries.map(({ page, idx }) => {
           const isActive = idx === activePageIndex;
-          const textSnippet = page.html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
           return (
             <div key={page.id} className="flex flex-col items-center gap-gutter-xs relative">
               <div
@@ -765,40 +771,16 @@ export function PageSorterDrawer({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter' || e.key === ' ') onSelectPage(idx);
                 }}
-                className={`relative w-full h-24 rounded-sm bg-dark-surface-container-lowest border-2 cursor-pointer overflow-hidden p-2 flex flex-col justify-between ${
-                  isActive ? 'border-ink-blue' : 'border-dark-outline-variant/60'
+                className={`relative w-full aspect-[4/5] rounded-md bg-dark-surface-container-lowest border-2 cursor-pointer overflow-hidden shadow-md transition-transform hover:scale-[1.02] ${
+                  isActive ? 'border-ink-blue ring-2 ring-ink-blue/40' : 'border-dark-outline-variant/60'
                 }`}
               >
-                <p className="text-[9px] leading-tight text-dark-on-surface-variant/80 line-clamp-3 pr-4">
-                  {textSnippet || `Page ${idx + 1}`}
-                </p>
-                {page.strokes.length > 0 && (
-                  <svg
-                    viewBox={computeStrokesViewBox(page.strokes).viewBox}
-                    preserveAspectRatio="xMidYMid meet"
-                    className="w-full h-10 opacity-90"
-                    fill="none"
-                    aria-hidden="true"
-                  >
-                    {page.strokes.slice(0, 12).map((s) => {
-                      if (s.points.length < 2) return null;
-                      const d = s.points
-                        .map((p, i) => `${i === 0 ? 'M' : 'L'}${p.x.toFixed(0)} ${p.y.toFixed(0)}`)
-                        .join(' ');
-                      return (
-                        <path
-                          key={s.id}
-                          d={d}
-                          stroke={s.color}
-                          strokeOpacity={s.tool === 'highlighter' ? 0.55 : s.opacity ?? 1}
-                          strokeWidth={Math.max(5, s.width * 2)}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      );
-                    })}
-                  </svg>
-                )}
+                <PageSorterPreview
+                  page={page}
+                  fallbackBackground={pageBackground}
+                  fallbackTemplate={pageTemplate}
+                  attachmentUrls={attachmentUrls}
+                />
                 <button
                   type="button"
                   aria-label="Toggle bookmark"
@@ -806,11 +788,11 @@ export function PageSorterDrawer({
                     e.stopPropagation();
                     onToggleBookmark(idx);
                   }}
-                  className="absolute top-1 right-1 w-5 h-5 rounded-full flex items-center justify-center hover:bg-dark-surface-container-high"
+                  className="absolute top-1.5 right-1.5 z-10 w-6 h-6 rounded-full bg-black/45 backdrop-blur-xs flex items-center justify-center hover:bg-black/65"
                 >
                   <Bookmark
                     className={`w-3.5 h-3.5 ${
-                      page.bookmarked ? 'text-ink-yellow fill-ink-yellow' : 'text-dark-on-surface-variant'
+                      page.bookmarked ? 'text-ink-yellow fill-ink-yellow' : 'text-white/85'
                     }`}
                     aria-hidden="true"
                   />
@@ -838,7 +820,7 @@ export function PageSorterDrawer({
           type="button"
           aria-label="Add page"
           onClick={onAddPage}
-          className="w-full h-24 rounded-sm bg-dark-surface-container-lowest border border-dark-outline-variant/60 flex items-center justify-center text-dark-on-surface-variant hover:text-dark-primary hover:border-dark-primary"
+          className="w-full aspect-[4/5] rounded-md bg-dark-surface-container-lowest border border-dark-outline-variant/60 flex items-center justify-center text-dark-on-surface-variant hover:text-dark-primary hover:border-dark-primary transition-colors self-start"
         >
           <Plus className="w-6 h-6" aria-hidden="true" />
         </button>
@@ -970,8 +952,11 @@ export function ColourSwitchPopover({
   title = 'Color picker',
   toolbarSwatches,
   onReplaceToolbarSwatch,
+  activeSlotIndex = 0,
+  onSelectSlot,
   typingColorTarget,
   onChangeTypingColorTarget,
+  onRequestCanvasEyedropper,
   onDone,
   onCancel,
 }: {
@@ -979,16 +964,24 @@ export function ColourSwitchPopover({
   title?: string;
   toolbarSwatches?: string[];
   onReplaceToolbarSwatch?: (slotIdx: number, hex: string) => void;
+  activeSlotIndex?: number;
+  onSelectSlot?: (slotIdx: number) => void;
   typingColorTarget?: 'text' | 'highlight';
   onChangeTypingColorTarget?: (target: 'text' | 'highlight') => void;
+  onRequestCanvasEyedropper?: () => void;
   onDone: (hex: string) => void;
   onCancel: () => void;
 }) {
-  const [tab, setTab] = useState<'swatches' | 'spectrum'>('swatches');
+  const [tab, setTab] = useState<'swatches' | 'wheel'>('swatches');
+  const [wheelMode, setWheelMode] = useState<ColorWheelMode>('square');
+  const [currentSlot, setCurrentSlot] = useState<number>(activeSlotIndex);
   const [hex, setHex] = useState(normalizeHexColor(initialColor, '#FFFA99'));
   const [hexDraft, setHexDraft] = useState(normalizeHexColor(initialColor, '#FFFA99'));
-  const spectrumRef = useRef<HTMLCanvasElement | null>(null);
   const rgb = hexToRgb(hex);
+
+  useEffect(() => {
+    setCurrentSlot(activeSlotIndex);
+  }, [activeSlotIndex]);
 
   useEffect(() => {
     const normalized = normalizeHexColor(initialColor, '#FFFA99');
@@ -1000,43 +993,9 @@ export function ColourSwitchPopover({
     const normalized = normalizeHexColor(next, hex);
     setHex(normalized);
     setHexDraft(normalized);
-  };
-
-  useEffect(() => {
-    if (tab !== 'spectrum') return;
-    const c = spectrumRef.current;
-    if (!c) return;
-    const ctx = c.getContext('2d');
-    if (!ctx) return;
-    const grad = ctx.createLinearGradient(0, 0, c.width, 0);
-    grad.addColorStop(0, '#FF0000');
-    grad.addColorStop(0.17, '#FFFF00');
-    grad.addColorStop(0.33, '#00FF00');
-    grad.addColorStop(0.5, '#00FFFF');
-    grad.addColorStop(0.67, '#0000FF');
-    grad.addColorStop(0.83, '#FF00FF');
-    grad.addColorStop(1, '#FF0000');
-    ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, c.width, c.height);
-    const vGrad = ctx.createLinearGradient(0, 0, 0, c.height);
-    vGrad.addColorStop(0, 'rgba(255,255,255,0.85)');
-    vGrad.addColorStop(0.5, 'rgba(255,255,255,0)');
-    vGrad.addColorStop(1, 'rgba(0,0,0,0.9)');
-    ctx.fillStyle = vGrad;
-    ctx.fillRect(0, 0, c.width, c.height);
-  }, [tab]);
-
-  const pickSpectrum = (e: React.PointerEvent<HTMLCanvasElement>) => {
-    const c = spectrumRef.current;
-    if (!c) return;
-    const rect = c.getBoundingClientRect();
-    const x = Math.max(0, Math.min(c.width - 1, Math.round(((e.clientX - rect.left) / rect.width) * c.width)));
-    const y = Math.max(0, Math.min(c.height - 1, Math.round(((e.clientY - rect.top) / rect.height) * c.height)));
-    const ctx = c.getContext('2d');
-    if (!ctx) return;
-    const d = ctx.getImageData(x, y, 1, 1).data;
-    const toHex = (v: number) => v.toString(16).padStart(2, '0').toUpperCase();
-    commitHex(`#${toHex(d[0])}${toHex(d[1])}${toHex(d[2])}`);
+    if (onReplaceToolbarSwatch) {
+      onReplaceToolbarSwatch(currentSlot, normalized);
+    }
   };
 
   const updateRgbChannel = (channel: 'r' | 'g' | 'b', rawVal: string) => {
@@ -1050,7 +1009,7 @@ export function ColourSwitchPopover({
     <div
       role="dialog"
       aria-label={title}
-      className="fixed top-[74px] sm:top-[82px] left-1/2 -translate-x-1/2 z-40 w-[min(92vw,344px)] max-h-[calc(100dvh-6.5rem)] overflow-y-auto rounded-[24px] bg-dark-surface-container/92 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 ring-1 ring-black/25 p-4 flex flex-col gap-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] animate-menu-in"
+      className="fixed top-[74px] sm:top-[82px] left-3 sm:left-24 z-40 w-[min(92vw,350px)] max-h-[calc(100dvh-6.5rem)] overflow-y-auto rounded-[28px] bg-[#1d1d20]/95 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 ring-1 ring-black/25 p-4 flex flex-col gap-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] animate-menu-in"
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -1069,6 +1028,49 @@ export function ColourSwitchPopover({
           <X className="w-4 h-4" aria-hidden="true" />
         </button>
       </div>
+
+      {/* Prominent Toolbar Button Slot Selector */}
+      {toolbarSwatches && toolbarSwatches.length > 0 && onReplaceToolbarSwatch && (
+        <div className="flex flex-col gap-1.5 p-2.5 rounded-2xl bg-white/[0.04] border border-white/10">
+          <div className="flex items-center justify-between">
+            <span className="font-label text-xs text-white/80 font-medium">
+              Change toolbar button color
+            </span>
+            <span className="font-mono text-[11px] text-ink-blue font-semibold">
+              Slot {currentSlot + 1}
+            </span>
+          </div>
+          <div className="grid grid-cols-4 gap-2">
+            {toolbarSwatches.map((slotHex, idx) => {
+              const isSelectedSlot = currentSlot === idx;
+              return (
+                <button
+                  key={idx}
+                  type="button"
+                  aria-label={`Customize toolbar button ${idx + 1}`}
+                  onClick={() => {
+                    setCurrentSlot(idx);
+                    onSelectSlot?.(idx);
+                    setHex(normalizeHexColor(slotHex, '#FFFFFF'));
+                    setHexDraft(normalizeHexColor(slotHex, '#FFFFFF'));
+                  }}
+                  className={`h-12 rounded-xl flex flex-col items-center justify-center gap-1 border transition-all ${
+                    isSelectedSlot
+                      ? 'bg-white/15 border-white ring-2 ring-white/60 scale-[1.03]'
+                      : 'bg-white/[0.04] border-white/10 hover:bg-white/10'
+                  }`}
+                >
+                  <span
+                    className="w-5 h-5 rounded-full border border-black/30 shadow-xs"
+                    style={{ backgroundColor: slotHex }}
+                  />
+                  <span className="font-mono text-[10px] text-white/70">Button {idx + 1}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {typingColorTarget && onChangeTypingColorTarget && (
         <div className="grid grid-cols-2 p-1 rounded-full bg-dark-surface-container-low border border-dark-outline-variant/60">
@@ -1106,12 +1108,12 @@ export function ColourSwitchPopover({
         </button>
         <button
           type="button"
-          onClick={() => setTab('spectrum')}
+          onClick={() => setTab('wheel')}
           className={`py-gutter-xs rounded-full font-label text-label-md ${
-            tab === 'spectrum' ? 'bg-dark-surface-container-highest text-dark-primary' : 'text-dark-on-surface-variant'
+            tab === 'wheel' ? 'bg-dark-surface-container-highest text-dark-primary' : 'text-dark-on-surface-variant'
           }`}
         >
-          Spectrum
+          Color Wheel
         </button>
       </div>
 
@@ -1131,15 +1133,11 @@ export function ColourSwitchPopover({
           ))}
         </div>
       ) : (
-        <canvas
-          ref={spectrumRef}
-          width={280}
-          height={120}
-          onPointerDown={pickSpectrum}
-          onPointerMove={(e) => {
-            if (e.buttons > 0) pickSpectrum(e);
-          }}
-          className="w-full h-28 rounded-sm cursor-crosshair touch-none"
+        <ColorWheelPicker
+          color={hex}
+          wheelMode={wheelMode}
+          onChangeMode={setWheelMode}
+          onChangeColor={commitHex}
         />
       )}
 
@@ -1182,42 +1180,12 @@ export function ColourSwitchPopover({
                 aria-label={`${ch.label} channel`}
                 value={ch.val}
                 onChange={(e) => updateRgbChannel(ch.key, e.target.value)}
-                className="w-full text-center px-1 py-0.5 rounded bg-dark-surface-container-low border border-dark-outline-variant/50 text-dark-primary text-[12px] focus:outline-none focus:border-ink-blue"
+                className="w-full text-center px-1 py-0.5 rounded bg-dark-surface-container-low border border-dark-outline-variant/50 text-dark-primary font-mono text-[12px] tabular-nums [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:outline-none focus:border-ink-blue"
               />
             </label>
           ))}
         </div>
       </div>
-
-      {/* Customizable Toolbar Swatch Slots */}
-      {toolbarSwatches && toolbarSwatches.length > 0 && onReplaceToolbarSwatch && (
-        <div className="flex flex-col gap-1.5 rounded-xl bg-dark-surface-container-low/80 border border-dark-outline-variant/40 p-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <span className="font-label text-[11px] text-dark-on-surface-variant">
-              Toolbar swatches · tap slot to change
-            </span>
-          </div>
-          <div className="flex items-center gap-2">
-            {toolbarSwatches.map((slotHex, idx) => (
-              <button
-                key={`${slotHex}-${idx}`}
-                type="button"
-                aria-label={`Set toolbar color slot ${idx + 1} to ${hex}`}
-                title={`Replace slot ${idx + 1} (${slotHex}) with ${hex}`}
-                onClick={() => onReplaceToolbarSwatch(idx, hex)}
-                className={`flex-1 h-7 rounded-full border transition-transform hover:scale-105 flex items-center justify-center ${
-                  slotHex.toUpperCase() === hex.toUpperCase()
-                    ? 'border-dark-primary ring-2 ring-ink-blue/70'
-                    : 'border-white/25'
-                }`}
-                style={{ backgroundColor: slotHex }}
-              >
-                <span className="sr-only">Replace slot {idx + 1}</span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
 
       <div className="border-t border-dashed border-dark-outline-variant/60" />
 
@@ -1250,20 +1218,23 @@ export function ColourSwitchPopover({
           <button
             type="button"
             aria-label="Pick color from screen"
+            title="Pick color from screen or page"
             onClick={async () => {
               const win = window as unknown as { EyeDropper?: new () => { open: () => Promise<{ sRGBHex: string }> } };
               if (win.EyeDropper) {
                 try {
                   const res = await new win.EyeDropper().open();
                   commitHex(res.sRGBHex);
+                  return;
                 } catch {
-                  // Cancelled by user
+                  // Cancelled or blocked inside WebView — fall back to in-app page dropper
                 }
               }
+              onRequestCanvasEyedropper?.();
             }}
-            className="text-dark-primary hover:text-ink-blue"
+            className="w-7 h-7 rounded-full bg-white/[0.08] hover:bg-ink-blue/20 flex items-center justify-center text-dark-primary hover:text-ink-blue transition-colors"
           >
-            <Pipette className="w-5 h-5" aria-hidden="true" />
+            <Pipette className="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
       </div>
@@ -1279,7 +1250,12 @@ export function ColourSwitchPopover({
         <span className="h-4 w-px bg-dark-outline-variant/60" aria-hidden="true" />
         <button
           type="button"
-          onClick={() => onDone(hex)}
+          onClick={() => {
+            if (toolbarSwatches && onReplaceToolbarSwatch) {
+              onReplaceToolbarSwatch(currentSlot, hex);
+            }
+            onDone(hex);
+          }}
           className="font-label text-label-lg text-dark-primary hover:text-dark-secondary"
         >
           Done
@@ -1826,6 +1802,79 @@ export function LaserPointerPopover({
   );
 }
 
+/* ==================== Shared One UI 10 Slider ==================== */
+function OneUiSlider({
+  min,
+  max,
+  step = 1,
+  value,
+  onChange,
+  label,
+  unit = '',
+}: {
+  min: number;
+  max: number;
+  step?: number;
+  value: number;
+  onChange: (value: number) => void;
+  label: string;
+  unit?: string;
+}) {
+  const pct = max > min ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100)) : 0;
+  return (
+    <div className="flex flex-col gap-1.5">
+      <div className="flex items-center justify-between font-label text-label-md text-dark-on-surface-variant">
+        <span>{label}</span>
+        <span className="font-mono tabular-nums text-dark-primary">
+          {value}
+          {unit}
+        </span>
+      </div>
+      <div className="relative h-7 flex items-center gap-2">
+        <button
+          type="button"
+          aria-label={`Decrease ${label.toLowerCase()}`}
+          onClick={() => onChange(Math.max(min, value - step))}
+          className="w-6 h-6 rounded-full flex items-center justify-center text-dark-primary/80 hover:bg-dark-surface-container-highest transition-colors shrink-0"
+        >
+          <Minus className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+        <div className="relative flex-1 flex items-center">
+          <div className="w-full h-1.5 rounded-full bg-dark-surface-container-highest overflow-hidden pointer-events-none">
+            <div
+              className="h-full rounded-full bg-ink-blue"
+              style={{ width: `${pct}%` }}
+            />
+          </div>
+          <input
+            type="range"
+            aria-label={label}
+            min={min}
+            max={max}
+            step={step}
+            value={value}
+            onChange={(e) => onChange(Number(e.target.value))}
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+          />
+          <span
+            aria-hidden="true"
+            className="pointer-events-none absolute w-4 h-4 rounded-full bg-dark-primary shadow-md border-2 border-ink-blue -translate-x-1/2"
+            style={{ left: `${pct}%` }}
+          />
+        </div>
+        <button
+          type="button"
+          aria-label={`Increase ${label.toLowerCase()}`}
+          onClick={() => onChange(Math.min(max, value + step))}
+          className="w-6 h-6 rounded-full flex items-center justify-center text-dark-primary/80 hover:bg-dark-surface-container-highest transition-colors shrink-0"
+        >
+          <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
 /* ==================== 5d. Tape Popover (Samsung-style masking tape) ==================== */
 export function TapePopover({
   config,
@@ -1844,7 +1893,7 @@ export function TapePopover({
     <div
       role="dialog"
       aria-label="Tape settings"
-      className="fixed top-[74px] sm:top-[82px] left-1/2 -translate-x-1/2 z-40 w-[min(92vw,336px)] max-h-[calc(100dvh-6.5rem)] overflow-y-auto rounded-[24px] bg-dark-surface-container/92 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 ring-1 ring-black/25 p-4 flex flex-col gap-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] animate-menu-in"
+      className="fixed top-[74px] sm:top-[82px] left-3 sm:left-44 z-40 w-[min(92vw,340px)] max-h-[calc(100dvh-6.5rem)] overflow-y-auto rounded-[28px] bg-[#1d1d20]/95 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 ring-1 ring-black/25 p-4 flex flex-col gap-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] animate-menu-in"
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -1876,36 +1925,16 @@ export function TapePopover({
         />
       </div>
 
-      {/* Thickness Slider */}
-      <div className="flex items-center gap-2">
-        <button
-          type="button"
-          aria-label="Decrease tape thickness"
-          onClick={() => onChange({ width: Math.max(16, config.width - 4) })}
-          className="w-7 h-7 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"
-        >
-          <Minus className="w-4 h-4" aria-hidden="true" />
-        </button>
-        <input
-          type="range"
-          min={16}
-          max={64}
-          value={config.width}
-          onChange={(e) => onChange({ width: Number(e.target.value) })}
-          className="flex-1 accent-ink-blue"
-        />
-        <span className="w-7 text-center font-mono text-mono-sm tabular-nums text-dark-primary">
-          {config.width}
-        </span>
-        <button
-          type="button"
-          aria-label="Increase tape thickness"
-          onClick={() => onChange({ width: Math.min(64, config.width + 4) })}
-          className="w-7 h-7 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"
-        >
-          <Plus className="w-4 h-4" aria-hidden="true" />
-        </button>
-      </div>
+      {/* Thickness Slider with OneUiSlider */}
+      <OneUiSlider
+        min={16}
+        max={64}
+        step={2}
+        value={config.width}
+        onChange={(val) => onChange({ width: val })}
+        label="Tape width"
+        unit="px"
+      />
 
       {/* Quick Text-size tape presets (T / T / T) */}
       <div className="grid grid-cols-3 gap-2">
@@ -2061,7 +2090,7 @@ export function EraserPopover({
     <div
       role="dialog"
       aria-label="Handwriting eraser settings"
-      className="fixed top-[74px] sm:top-[82px] left-1/2 -translate-x-1/2 z-40 w-[min(92vw,324px)] max-h-[calc(100dvh-6.5rem)] overflow-y-auto rounded-[24px] bg-dark-surface-container/92 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 ring-1 ring-black/25 p-4 flex flex-col gap-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] animate-menu-in"
+      className="fixed top-[74px] sm:top-[82px] left-3 sm:left-52 z-40 w-[min(92vw,330px)] max-h-[calc(100dvh-6.5rem)] overflow-y-auto rounded-[28px] bg-[#1d1d20]/95 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 ring-1 ring-black/25 p-4 flex flex-col gap-3.5 shadow-[0_24px_60px_-12px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] animate-menu-in"
     >
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
@@ -2104,7 +2133,7 @@ export function EraserPopover({
         ))}
       </div>
 
-      {/* Eraser Size Preview + Slider */}
+      {/* Eraser Size Preview + OneUiSlider */}
       <div className="flex flex-col gap-2">
         <div className="h-14 w-full rounded-xl bg-dark-surface-container-lowest/80 border border-dark-outline-variant/40 flex items-center justify-center">
           <span
@@ -2115,35 +2144,15 @@ export function EraserPopover({
             }}
           />
         </div>
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            aria-label="Decrease eraser size"
-            onClick={() => onChangeConfig({ size: Math.max(8, config.size - 4) })}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"
-          >
-            <Minus className="w-4 h-4" aria-hidden="true" />
-          </button>
-          <input
-            type="range"
-            min={8}
-            max={64}
-            value={config.size}
-            onChange={(e) => onChangeConfig({ size: Number(e.target.value) })}
-            className="flex-1 accent-ink-blue"
-          />
-          <span className="w-7 text-center font-mono text-mono-sm tabular-nums text-dark-primary">
-            {config.size}
-          </span>
-          <button
-            type="button"
-            aria-label="Increase eraser size"
-            onClick={() => onChangeConfig({ size: Math.min(64, config.size + 4) })}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-dark-primary hover:bg-dark-surface-container-highest"
-          >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-          </button>
-        </div>
+        <OneUiSlider
+          min={8}
+          max={64}
+          step={2}
+          value={config.size}
+          onChange={(val) => onChangeConfig({ size: val })}
+          label="Eraser size"
+          unit="px"
+        />
       </div>
 
       {/* Filters: Highlighter only / Tape only */}

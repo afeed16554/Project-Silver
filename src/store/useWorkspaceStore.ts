@@ -9,6 +9,7 @@ import {
   saveNoteToDB,
 } from '../db/database';
 import { registerAndroidAppPause } from '../native/androidBridge';
+import { DEFAULT_NOTE_LOCK_POLICY, type NoteLockPolicy } from '../utils/noteSecurity';
 import type { EditorMode, FolderItem, NoteItem, NoteType, StylusSettings } from '../types';
 
 function formatTimeNow(): string {
@@ -41,6 +42,7 @@ export function useWorkspaceStore() {
   const [lastOpenedId, setLastOpenedId] = useState<string | null>(null);
   const [darkMode, setDarkMode] = useState(true);
   const [stylusSettings, setStylusSettings] = useState<StylusSettings>(DEFAULT_STYLUS_SETTINGS);
+  const [lockPolicy, setLockPolicy] = useState<NoteLockPolicy>(DEFAULT_NOTE_LOCK_POLICY);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -108,6 +110,7 @@ export function useWorkspaceStore() {
         setLastOpenedId(snap.lastOpenedId);
         setDarkMode(snap.darkMode);
         setStylusSettings(snap.stylusSettings);
+        if (snap.lockPolicy) setLockPolicy(snap.lockPolicy);
         setLoading(false);
       })
       .catch((err) => {
@@ -321,6 +324,11 @@ export function useWorkspaceStore() {
     });
   }, []);
 
+  const updateLockPolicy = useCallback((next: NoteLockPolicy) => {
+    setLockPolicy(next);
+    void saveMetaToDB('lockPolicy', next);
+  }, []);
+
   const resetWorkspace = useCallback(async () => {
     const snap = await resetDatabaseToSeed();
     setNotes(snap.notes);
@@ -328,6 +336,7 @@ export function useWorkspaceStore() {
     setLastOpenedId(snap.lastOpenedId);
     setDarkMode(snap.darkMode);
     setStylusSettings(snap.stylusSettings);
+    setLockPolicy(DEFAULT_NOTE_LOCK_POLICY);
   }, []);
 
   return {
@@ -336,6 +345,7 @@ export function useWorkspaceStore() {
     lastOpenedId,
     darkMode,
     stylusSettings,
+    lockPolicy,
     loading,
     error,
     saveStatus,
@@ -348,6 +358,7 @@ export function useWorkspaceStore() {
     createFolder,
     toggleDarkMode,
     updateStylusSettings,
+    updateLockPolicy,
     resetWorkspace,
     flushPendingSaves,
   };

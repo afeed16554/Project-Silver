@@ -29,61 +29,67 @@ export const STYLUS_BUTTON_OPTIONS: { value: ButtonShortcut; label: string; grou
  * onto canonical stylus button slots across S Pen, Xiaomi, OnePlus, and Wacom hardware.
  */
 export function detectStylusButton(buttons: number, rawButton: number): DetectedStylusButton {
-  const isEraser = (buttons & 32) === 32 || rawButton === 5;
-  const isPrimary = (buttons & 2) === 2 || rawButton === 2;
+  const safeButtons = Number.isFinite(buttons) ? buttons : 0;
+  const safeRawButton = Number.isFinite(rawButton) ? rawButton : -1;
+  // W3C Pointer Events:
+  // - Eraser button: bit 32 (buttons & 32) OR button === 5 (tail/inverted stylus OR S Pen mapped eraser)
+  // - Primary barrel button: bit 2 (buttons & 2, including 3 = tip + barrel) OR button === 2
+  // - Secondary barrel button: bit 4/8/16 OR button === 1/3/4
+  const isEraser = (safeButtons & 32) === 32 || safeRawButton === 5;
+  const isPrimary = (safeButtons & 2) === 2 || safeRawButton === 2;
   const isSecondary =
-    (buttons & 4) === 4 ||
-    (buttons & 8) === 8 ||
-    (buttons & 16) === 16 ||
-    rawButton === 1 ||
-    rawButton === 3 ||
-    rawButton === 4;
+    (safeButtons & 4) === 4 ||
+    (safeButtons & 8) === 8 ||
+    (safeButtons & 16) === 16 ||
+    safeRawButton === 1 ||
+    safeRawButton === 3 ||
+    safeRawButton === 4;
 
   if (isEraser) {
     return {
       buttonId: 'eraser',
       label: 'Eraser / Tail Button',
-      detail: `buttons=${buttons} (bit 32), button=${rawButton}`,
+      detail: `buttons=${safeButtons} (bit 32), button=${safeRawButton}`,
       isPrimary,
       isSecondary,
       isEraser: true,
-      bitmask: buttons,
-      rawButton,
-    };
-  }
-  if (isSecondary) {
-    return {
-      buttonId: 'secondary',
-      label: 'Secondary Button (Barrel 2)',
-      detail: `buttons=${buttons} (aux/middle), button=${rawButton}`,
-      isPrimary,
-      isSecondary: true,
-      isEraser: false,
-      bitmask: buttons,
-      rawButton,
+      bitmask: safeButtons,
+      rawButton: safeRawButton,
     };
   }
   if (isPrimary) {
     return {
       buttonId: 'primary',
       label: 'Primary Button (Barrel 1)',
-      detail: `buttons=${buttons} (bit 2), button=${rawButton}`,
+      detail: `buttons=${safeButtons} (bit 2), button=${safeRawButton}`,
       isPrimary: true,
-      isSecondary: false,
+      isSecondary,
       isEraser: false,
-      bitmask: buttons,
-      rawButton,
+      bitmask: safeButtons,
+      rawButton: safeRawButton,
+    };
+  }
+  if (isSecondary) {
+    return {
+      buttonId: 'secondary',
+      label: 'Secondary Button (Barrel 2)',
+      detail: `buttons=${safeButtons} (aux/middle), button=${safeRawButton}`,
+      isPrimary: false,
+      isSecondary: true,
+      isEraser: false,
+      bitmask: safeButtons,
+      rawButton: safeRawButton,
     };
   }
   return {
     buttonId: null,
-    label: (buttons & 1) === 1 || rawButton === 0 ? 'Tip contact (no barrel button)' : 'No button pressed',
-    detail: `buttons=${buttons}, button=${rawButton}`,
+    label: (safeButtons & 1) === 1 || safeRawButton === 0 ? 'Tip contact (no barrel button)' : 'No button pressed',
+    detail: `buttons=${safeButtons}, button=${safeRawButton}`,
     isPrimary: false,
     isSecondary: false,
     isEraser: false,
-    bitmask: buttons,
-    rawButton,
+    bitmask: safeButtons,
+    rawButton: safeRawButton,
   };
 }
 

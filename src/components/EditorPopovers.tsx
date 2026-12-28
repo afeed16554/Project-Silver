@@ -234,6 +234,7 @@ export function MoreMenuPopover({
   onOpenNoteStyle,
   onOpenPageSettings,
   onOpenStylusSettings,
+  onOpenAdvancedSettings,
   onMoveToFolder,
   onAddTag,
   onExport,
@@ -252,6 +253,7 @@ export function MoreMenuPopover({
   onOpenNoteStyle: () => void;
   onOpenPageSettings: () => void;
   onOpenStylusSettings: () => void;
+  onOpenAdvancedSettings?: () => void;
   onMoveToFolder: (folderId: string | undefined) => void;
   onAddTag: (tag: string) => void;
   onExport: (format: 'json' | 'md' | 'pdf' | 'png') => void;
@@ -351,6 +353,19 @@ export function MoreMenuPopover({
           >
             Stylus &amp; Input settings
           </button>
+          {onOpenAdvancedSettings && (
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                onClose();
+                onOpenAdvancedSettings();
+              }}
+              className="w-full text-left px-3 py-2.5 rounded-xl font-body text-body-md text-dark-primary hover:bg-white/[0.07] transition-colors"
+            >
+              Advanced settings
+            </button>
+          )}
           <button
             type="button"
             role="menuitem"

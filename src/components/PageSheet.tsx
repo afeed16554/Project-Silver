@@ -6,12 +6,16 @@ import {
   ChevronsUp,
   Copy,
   Crop,
+  Eraser,
   FileText,
   GripHorizontal,
+  Highlighter,
   Mic,
   Palette,
+  PenTool,
   Plus,
   Scissors,
+  Sparkles,
   StickyNote,
   Trash2,
   X,
@@ -25,16 +29,19 @@ import {
   StrokeRenderer,
   type LaserTrailPoint,
 } from '../engine/stylus/StrokeRenderer';
+import { recognizeHandwritingStrokes } from '../engine/stylus/handwritingRecognizer';
 import { countSyncedStrokesForRecording, formatDurationMs } from '../engine/audio/voiceRecorder';
 import { StylusInputManager } from '../engine/stylus/StylusInputManager';
 import { resolveButtonShortcut } from '../engine/stylus/stylusButtons';
 import { stripHtmlToExcerpt } from '../store/useWorkspaceStore';
 import { renderPdfPageVector } from '../engine/import/pdfImporter';
+import { autoLinkifyHtml, normalizePastePlainText } from '../utils/linkAndPaste';
 import { getPageLayoutMetrics, mapClientPointToLogicalCanvas } from '../utils/pageGeometry';
 import { findEnclosingTableCell, type ActiveTableContext } from '../utils/tableDom';
 import { sanitizeHrefUrl } from '../utils/noteSecurity';
 import { MAX_UNDO_HISTORY, pushHistorySnapshot } from '../utils/history';
 import type {
+  AppAdvancedSettings,
   AttachmentRef,
   ButtonShortcut,
   DrawingTool,
@@ -129,6 +136,10 @@ interface PageSheetProps {
   onCutStrokes?: (strokes: Stroke[]) => void;
   onEditEquation?: (pageIndex: number, eq: EquationItem) => void;
   onTypingSnapshot?: (pageId: string, prevHtml: string) => void;
+  appSettings?: AppAdvancedSettings;
+  onQuickSelectTool?: (tool: DrawingTool) => void;
+  onQuickSelectColor?: (hex: string) => void;
+  onConvertStrokesToText?: (pageIndex: number, text: string) => void;
 }
 
 function cloneStrokes(strokes: Stroke[]): Stroke[] {
@@ -929,6 +940,10 @@ function PageSheetInner({
   onCutStrokes,
   onEditEquation,
   onTypingSnapshot,
+  appSettings,
+  onQuickSelectTool,
+  onQuickSelectColor,
+  onConvertStrokesToText,
 }: PageSheetProps) {
   const sheetRef = useRef<HTMLElement | null>(null);
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -941,6 +956,8 @@ function PageSheetInner({
   const [pdfVectorReady, setPdfVectorReady] = useState(false);
   const [lassoBounds, setLassoBounds] = useState<{ minX: number; minY: number; maxX: number; maxY: number; count: number } | null>(null);
   const [selectedEqId, setSelectedEqId] = useState<string | null>(null);
+  const [quickToolsPopup, setQuickToolsPopup] = useState<{ x: number; y: number } | null>(null);
+  const prevHoverBtnRef = useRef(false);
 
   const inputMgrRef = useRef(new StylusInputManager());
   const rendererRef = useRef(new StrokeRenderer());
@@ -1436,7 +1453,14 @@ function PageSheetInner({
     (immediate = false) => {
       const el = typingRef.current;
       if (!el) return;
-      const html = el.innerHTML;
+      let html = el.innerHTML;
+      if (immediate && (appSettings?.showLinksInNotes ?? true)) {
+        const linked = autoLinkifyHtml(html);
+        if (linked !== html) {
+          html = linked;
+          el.innerHTML = linked;
+        }
+      }
       if (html === page.html) return;
       onTypingSnapshot?.(page.id, page.html);
       onUpdateNote(
@@ -1449,7 +1473,7 @@ function PageSheetInner({
         immediate ? { immediate: true } : undefined,
       );
     },
-    [note.id, onTypingSnapshot, onUpdateNote, page.html, page.id, pageIndex],
+    [appSettings?.showLinksInNotes, note.id, onTypingSnapshot, onUpdateNote, page.html, page.id, pageIndex],
   );
 
   useEffect(() => {
@@ -1895,6 +1919,24 @@ function PageSheetInner({
       ? resolveButtonShortcut(lastPt.activeButtonId, stylusSettings)
       : 'none';
 
+    // Quick tools: Show floating pen palette when hovering S Pen and pressing Pen barrel button
+    const isHoverBarrelPressed = Boolean(
+      !isDrawingRef.current &&
+      lastPt &&
+      lastPt.pointerType === 'pen' &&
+      (lastPt.isBarrelButton || lastPt.isSecondaryButton),
+    );
+    if (
+      (appSettings?.quickTools ?? true) &&
+      mode === 'stylus' &&
+      isHoverBarrelPressed &&
+      !prevHoverBtnRef.current &&
+      lastPt
+    ) {
+      setQuickToolsPopup({ x: lastPt.x, y: lastPt.y });
+    }
+    prevHoverBtnRef.current = isHoverBarrelPressed;
+
     // React dynamically when the S Pen / stylus side button is pressed mid-stroke
     if (
       isDrawingRef.current &&
@@ -2305,6 +2347,24 @@ function PageSheetInner({
         onInput={() => saveTypingHtml(false)}
         onBlur={() => saveTypingHtml(true)}
         onCompositionEnd={() => saveTypingHtml(true)}
+        onPaste={(e) => {
+          if (!appSettings?.matchStyleWhenPasting) return;
+          const plain = e.clipboardData?.getData('text/plain');
+          if (typeof plain !== 'string' || !plain) return;
+          e.preventDefault();
+          const normalized = normalizePastePlainText(plain);
+          const inserted = document.execCommand('insertText', false, normalized);
+          if (!inserted) {
+            const sel = window.getSelection();
+            if (sel && sel.rangeCount > 0) {
+              const range = sel.getRangeAt(0);
+              range.deleteContents();
+              range.insertNode(document.createTextNode(normalized));
+              range.collapse(false);
+            }
+          }
+          saveTypingHtml(true);
+        }}
         onClick={(e) => {
           const target = e.target as HTMLElement;
           if (target.tagName === 'LI' && target.hasAttribute('data-checked')) {
@@ -2315,6 +2375,10 @@ function PageSheetInner({
           }
           const anchor = target.closest('a') as HTMLAnchorElement | null;
           if (anchor) {
+            if (!(appSettings?.showLinksInNotes ?? true)) {
+              e.preventDefault();
+              return;
+            }
             if (mode === 'typing' && onActiveLinkChange) {
               e.preventDefault();
               onActiveLinkChange(anchor);
@@ -2336,7 +2400,11 @@ function PageSheetInner({
           fontSize: `${fontSize}px`,
           lineHeight,
         }}
-        className="editor-sheet relative z-0 px-gutter-md sm:px-gutter-xl py-gutter-md pb-16 max-w-full flex flex-col gap-gutter-md min-h-[520px] [&_h1]:font-headline [&_h1]:text-headline-lg [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:font-headline [&_h2]:text-headline-md [&_h2]:font-semibold [&_h2]:mt-3 [&_h2]:mb-1 [&_h3]:font-headline [&_h3]:text-title-md [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li[data-checked]]:list-none [&_li[data-checked]]:-ml-5 [&_li[data-checked]]:cursor-pointer [&_li[data-checked=true]]:before:content-['☑_'] [&_li[data-checked=false]]:before:content-['☐_'] [&_table]:w-full [&_table]:border-collapse [&_table]:overflow-x-auto [&_th]:border [&_th]:border-dark-outline-variant/60 [&_th]:bg-white/5 [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_td]:border [&_td]:border-dark-outline-variant/60 [&_td]:px-3 [&_td]:py-1.5 [&_a]:text-ink-blue [&_a]:underline [&_a]:cursor-pointer"
+        className={`editor-sheet relative z-0 px-gutter-md sm:px-gutter-xl py-gutter-md pb-16 max-w-full flex flex-col gap-gutter-md min-h-[520px] [&_h1]:font-headline [&_h1]:text-headline-lg [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:font-headline [&_h2]:text-headline-md [&_h2]:font-semibold [&_h2]:mt-3 [&_h2]:mb-1 [&_h3]:font-headline [&_h3]:text-title-md [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li[data-checked]]:list-none [&_li[data-checked]]:-ml-5 [&_li[data-checked]]:cursor-pointer [&_li[data-checked=true]]:before:content-['☑_'] [&_li[data-checked=false]]:before:content-['☐_'] [&_table]:w-full [&_table]:border-collapse [&_table]:overflow-x-auto [&_th]:border [&_th]:border-dark-outline-variant/60 [&_th]:bg-white/5 [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_td]:border [&_td]:border-dark-outline-variant/60 [&_td]:px-3 [&_td]:py-1.5 ${
+          (appSettings?.showLinksInNotes ?? true)
+            ? '[&_a]:text-ink-blue [&_a]:underline [&_a]:cursor-pointer'
+            : '[&_a]:no-underline [&_a]:text-inherit [&_a]:cursor-text'
+        }`}
       />
 
       {/* Borderless Floating Attachment Layers (drag, resize, crop, z-order, cut/copy/delete) */}
@@ -2584,7 +2652,68 @@ function PageSheetInner({
         }`}
       />
 
-      {/* Lasso Selection Action Pill */}
+      {/* S Pen Hover + Button Quick Tools Popup */}
+      {quickToolsPopup && (appSettings?.quickTools ?? true) && mode === 'stylus' && (
+        <div
+          role="dialog"
+          aria-label="Quick pen tools"
+          style={{
+            left: Math.min(Math.max(12, quickToolsPopup.x - 110), 560),
+            top: Math.max(12, quickToolsPopup.y - 68),
+          }}
+          onPointerDown={(e) => e.stopPropagation()}
+          className="absolute z-40 flex items-center gap-1.5 px-2.5 py-1.5 rounded-full bg-dark-surface-container/95 backdrop-blur-2xl border border-white/15 shadow-[0_14px_34px_rgba(0,0,0,0.65)] animate-ring-pop"
+        >
+          {(
+            [
+              { id: 'pen' as DrawingTool, label: 'Pen', Icon: PenTool },
+              { id: 'highlighter' as DrawingTool, label: 'Highlighter', Icon: Highlighter },
+              { id: 'eraser' as DrawingTool, label: 'Eraser', Icon: Eraser },
+            ]
+          ).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              aria-label={`Quick ${label}`}
+              onClick={() => {
+                onQuickSelectTool?.(id);
+                setQuickToolsPopup(null);
+              }}
+              className={`w-8 h-8 rounded-full flex items-center justify-center transition-colors ${
+                drawingTool === id
+                  ? 'bg-ink-blue/25 text-ink-blue'
+                  : 'text-dark-on-surface hover:bg-white/12'
+              }`}
+            >
+              <Icon className="w-4 h-4" aria-hidden="true" />
+            </button>
+          ))}
+          <span className="h-4 w-px bg-white/15" aria-hidden="true" />
+          {['#FFFFFF', '#8EA8FF', '#F7E28C', '#EF4444'].map((hex) => (
+            <button
+              key={hex}
+              type="button"
+              aria-label={`Quick color ${hex}`}
+              onClick={() => {
+                onQuickSelectColor?.(hex);
+                setQuickToolsPopup(null);
+              }}
+              className="w-5 h-5 rounded-full border border-white/30 hover:scale-110 transition-transform"
+              style={{ backgroundColor: hex }}
+            />
+          ))}
+          <button
+            type="button"
+            aria-label="Close quick tools"
+            onClick={() => setQuickToolsPopup(null)}
+            className="w-6 h-6 rounded-full flex items-center justify-center text-dark-on-surface-variant hover:bg-white/10"
+          >
+            <X className="w-3.5 h-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {/* Lasso Selection Action Pill (action shortcuts + handwriting recognition) */}
       {lassoBounds && mode === 'stylus' && drawingTool === 'lasso' && (
         <div
           style={{
@@ -2598,67 +2727,95 @@ function PageSheetInner({
           <span className="font-mono text-[10px] text-dark-on-surface-variant px-1">
             {lassoBounds.count}
           </span>
-          {onCutStrokes && (
-            <button
-              type="button"
-              aria-label="Cut selected strokes"
-              onClick={() => {
-                const sel = strokesRef.current.filter((s) => selectedIdsRef.current.has(s.id));
-                onCutStrokes(sel);
-                deleteSelectedStrokes();
-              }}
-              className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
-            >
-              <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
+          {(appSettings?.showActionShortcutsNextToHandwriting ?? true) && (
+            <>
+              {(appSettings?.handwritingRecognition ?? true) && onConvertStrokesToText && (
+                <button
+                  type="button"
+                  aria-label="Recognize handwriting to text"
+                  title="Convert handwriting to text"
+                  onClick={() => {
+                    const sel = strokesRef.current.filter((s) => selectedIdsRef.current.has(s.id));
+                    const res = recognizeHandwritingStrokes(
+                      sel,
+                      appSettings?.handwritingLanguage ?? 'en-US',
+                    );
+                    if (res.text) {
+                      onConvertStrokesToText(pageIndex, res.text);
+                      onToast(`Converted (${res.languageLabel}): ${res.text}`);
+                    } else {
+                      onToast('Select handwritten strokes first');
+                    }
+                  }}
+                  className="px-2 h-7 rounded-full flex items-center gap-1 text-[11px] font-label text-ink-blue hover:bg-ink-blue/15"
+                >
+                  <Sparkles className="w-3 h-3" aria-hidden="true" />
+                  <span>Text</span>
+                </button>
+              )}
+              {onCutStrokes && (
+                <button
+                  type="button"
+                  aria-label="Cut selected strokes"
+                  onClick={() => {
+                    const sel = strokesRef.current.filter((s) => selectedIdsRef.current.has(s.id));
+                    onCutStrokes(sel);
+                    deleteSelectedStrokes();
+                  }}
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+                >
+                  <Scissors className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+              {onCopyStrokes && (
+                <button
+                  type="button"
+                  aria-label="Copy selected strokes"
+                  onClick={() => {
+                    const sel = strokesRef.current.filter((s) => selectedIdsRef.current.has(s.id));
+                    onCopyStrokes(sel);
+                    onToast(`Copied ${sel.length} stroke(s)`);
+                  }}
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+                >
+                  <Copy className="w-3.5 h-3.5" aria-hidden="true" />
+                </button>
+              )}
+              <button
+                type="button"
+                aria-label="Duplicate selected strokes"
+                onClick={() => {
+                  pushUndoSnapshot();
+                  const dup = strokesRef.current
+                    .filter((s) => selectedIdsRef.current.has(s.id))
+                    .map((s) => ({
+                      ...s,
+                      id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+                      points: s.points.map((pt) => ({ ...pt, x: pt.x + 18, y: pt.y + 18 })),
+                    }));
+                  selectedIdsRef.current = new Set(dup.map((d) => d.id));
+                  commitStrokes([...strokesRef.current, ...dup]);
+                  redrawCommitted();
+                  syncLassoBounds();
+                  scheduleOverlayRedraw();
+                }}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
+              >
+                <Plus className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Delete selected strokes"
+                onClick={() => {
+                  deleteSelectedStrokes();
+                  onToast('Deleted selected strokes');
+                }}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-ink-red hover:bg-ink-red/15"
+              >
+                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+              </button>
+            </>
           )}
-          {onCopyStrokes && (
-            <button
-              type="button"
-              aria-label="Copy selected strokes"
-              onClick={() => {
-                const sel = strokesRef.current.filter((s) => selectedIdsRef.current.has(s.id));
-                onCopyStrokes(sel);
-                onToast(`Copied ${sel.length} stroke(s)`);
-              }}
-              className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
-            >
-              <Copy className="w-3.5 h-3.5" aria-hidden="true" />
-            </button>
-          )}
-          <button
-            type="button"
-            aria-label="Duplicate selected strokes"
-            onClick={() => {
-              pushUndoSnapshot();
-              const dup = strokesRef.current
-                .filter((s) => selectedIdsRef.current.has(s.id))
-                .map((s) => ({
-                  ...s,
-                  id: `s-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-                  points: s.points.map((pt) => ({ ...pt, x: pt.x + 18, y: pt.y + 18 })),
-                }));
-              selectedIdsRef.current = new Set(dup.map((d) => d.id));
-              commitStrokes([...strokesRef.current, ...dup]);
-              redrawCommitted();
-              syncLassoBounds();
-              scheduleOverlayRedraw();
-            }}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-white/12"
-          >
-            <Plus className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
-          <button
-            type="button"
-            aria-label="Delete selected strokes"
-            onClick={() => {
-              deleteSelectedStrokes();
-              onToast('Deleted selected strokes');
-            }}
-            className="w-7 h-7 rounded-full flex items-center justify-center text-ink-red hover:bg-ink-red/15"
-          >
-            <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-          </button>
           <button
             type="button"
             aria-label="Clear selection"

@@ -180,6 +180,7 @@ export interface NotePage {
   equations?: EquationItem[];
   template?: PageTemplate;
   background?: PageBackgroundId;
+  blocks?: import('./types/structuredNotes').StructuredBlock[];
   pdfPageImageId?: string;
   pdfSourceBlobId?: string;
   pdfPageNumber?: number;
@@ -248,6 +249,7 @@ export interface NoteItem {
   fingerDrawing: boolean;
   mathsSolver: boolean;
   editorPrefs?: Partial<NoteEditorPrefs>;
+  styleConfig?: import('./types/structuredNotes').NoteStyleConfig;
 }
 
 export interface FolderItem {
@@ -344,6 +346,40 @@ export interface StylusSettings {
   eraserBehavior: EraserBehavior;
 }
 
+export type HandwritingLanguageId =
+  | 'en-US'
+  | 'bn-BD'
+  | 'bn-IN'
+  | 'hi-IN'
+  | 'es-ES'
+  | 'fr-FR'
+  | 'de-DE'
+  | 'ar-SA'
+  | 'ja-JP'
+  | 'ko-KR'
+  | 'zh-CN';
+
+export interface ToolbarItemConfig {
+  id: string;
+  label: string;
+  enabled: boolean;
+}
+
+export interface AppAdvancedSettings {
+  quickTools: boolean;
+  stylusToolbarItems: ToolbarItemConfig[];
+  typingToolbarItems: ToolbarItemConfig[];
+  hideScrollBarWhileEditing: boolean;
+  blockBackButtonWhileEditing: boolean;
+  hideNavigationBarWhileHandwriting: boolean;
+  showLinksInNotes: boolean;
+  showWebPreviews: boolean;
+  showActionShortcutsNextToHandwriting: boolean;
+  handwritingRecognition: boolean;
+  handwritingLanguage: HandwritingLanguageId;
+  matchStyleWhenPasting: boolean;
+}
+
 export interface StoredAttachmentRecord {
   id: string;
   noteId: string;
@@ -362,5 +398,9 @@ export interface WorkspaceSnapshot {
   lastOpenedId: string | null;
   darkMode: boolean;
   stylusSettings: StylusSettings;
+  appSettings?: AppAdvancedSettings;
   lockPolicy?: import('./utils/noteSecurity').NoteLockPolicy;
+  savedStyleTemplates?: import('./types/structuredNotes').NoteTemplatePreset[];
 }
+
+export * from './types/structuredNotes';

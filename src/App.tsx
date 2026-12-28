@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { AdvancedSettingsModal } from './components/AdvancedSettingsModal';
 import { LibraryWorkspace } from './components/LibraryWorkspace';
 import { NoteEditor } from './components/NoteEditor';
 import { StylusSettingsModal } from './components/StylusSettingsModal';
@@ -17,6 +18,7 @@ export default function App() {
     lastOpenedId,
     darkMode,
     stylusSettings,
+    appSettings,
     lockPolicy,
     loading,
     error,
@@ -30,6 +32,7 @@ export default function App() {
     createFolder,
     toggleDarkMode,
     updateStylusSettings,
+    updateAppSettings,
     updateLockPolicy,
     resetWorkspace,
     flushPendingSaves,
@@ -40,6 +43,7 @@ export default function App() {
     open: false,
     tab: 'settings',
   });
+  const [advancedOpen, setAdvancedOpen] = useState(false);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
@@ -89,19 +93,58 @@ export default function App() {
     }
   }, [loading]);
 
+  // Block hardware/browser back navigation while actively editing when setting is enabled
+  useEffect(() => {
+    if (!activeNoteId || !appSettings.blockBackButtonWhileEditing) return;
+    const stateTag = { silverNoteEditingGuard: activeNoteId };
+    try {
+      window.history.pushState(stateTag, '');
+    } catch {
+      // Ignore restricted history state
+    }
+    const onPopState = () => {
+      if (stylusModal.open || advancedOpen) return;
+      try {
+        window.history.pushState(stateTag, '');
+      } catch {
+        // Ignore restricted history state
+      }
+      showToast('Back button blocked while editing');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => {
+      window.removeEventListener('popstate', onPopState);
+    };
+  }, [activeNoteId, advancedOpen, appSettings.blockBackButtonWhileEditing, showToast, stylusModal.open]);
+
   useEffect(() => {
     return registerAndroidBackButton(() => {
+      if (advancedOpen) {
+        setAdvancedOpen(false);
+        return true;
+      }
       if (stylusModal.open) {
         setStylusModal((s) => ({ ...s, open: false }));
         return true;
       }
       if (activeNoteId) {
+        if (appSettings.blockBackButtonWhileEditing) {
+          showToast('Back button blocked while editing');
+          return true;
+        }
         handleBack();
         return true;
       }
       return false;
     });
-  }, [activeNoteId, handleBack, stylusModal.open]);
+  }, [
+    activeNoteId,
+    advancedOpen,
+    appSettings.blockBackButtonWhileEditing,
+    handleBack,
+    showToast,
+    stylusModal.open,
+  ]);
 
   if (loading) {
     return (
@@ -131,6 +174,7 @@ export default function App() {
           note={activeNote}
           folders={folders}
           stylusSettings={stylusSettings}
+          appSettings={appSettings}
           lockPolicy={lockPolicy}
           saveStatus={saveStatus}
           onUpdateNote={updateNote}
@@ -139,6 +183,7 @@ export default function App() {
           onDeleteNote={deleteNote}
           onBack={handleBack}
           onOpenStylusSettings={(tab = 'settings') => setStylusModal({ open: true, tab })}
+          onOpenAdvancedSettings={() => setAdvancedOpen(true)}
           onToast={showToast}
         />
       ) : (
@@ -176,6 +221,7 @@ export default function App() {
           onToggleDarkMode={toggleDarkMode}
           onResetWorkspace={() => void resetWorkspace()}
           onOpenStylusSettings={(tab = 'settings') => setStylusModal({ open: true, tab })}
+          onOpenAdvancedSettings={() => setAdvancedOpen(true)}
           onToast={showToast}
         />
       )}
@@ -186,6 +232,20 @@ export default function App() {
         settings={stylusSettings}
         onUpdateSettings={updateStylusSettings}
         onClose={() => setStylusModal((s) => ({ ...s, open: false }))}
+      />
+
+      <AdvancedSettingsModal
+        open={advancedOpen}
+        settings={appSettings}
+        onUpdateSettings={updateAppSettings}
+        onImportNotes={(imported) => {
+          for (const item of imported) {
+            registerNote(item);
+          }
+          setAdvancedOpen(false);
+        }}
+        onToast={showToast}
+        onClose={() => setAdvancedOpen(false)}
       />
 
       <Toast message={toastMsg} />

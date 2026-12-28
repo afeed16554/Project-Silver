@@ -222,6 +222,58 @@
 }
 
 @layer base {
+  :root {
+    --note-canvas-bg: #ECEAE6;
+    --note-page-bg: #F9F8F6;
+    --note-surface-bg: #F1EFEA;
+    --note-text: #232528;
+    --note-muted: #61666E;
+    --note-accent: #2F5BB7;
+    --note-border: #DCDBD6;
+    --note-heading-color: #16181B;
+
+    --note-h1-size: 28px;
+    --note-h1-weight: 700;
+    --note-h1-line-height: 1.25;
+    --note-h1-tracking: -0.02em;
+    --note-h1-font: "Mulish", sans-serif;
+
+    --note-h2-size: 21px;
+    --note-h2-weight: 600;
+    --note-h2-line-height: 1.32;
+    --note-h2-tracking: -0.01em;
+    --note-h2-font: "Mulish", sans-serif;
+
+    --note-h3-size: 17px;
+    --note-h3-weight: 600;
+    --note-h3-line-height: 1.4;
+    --note-h3-tracking: 0em;
+    --note-h3-font: "Mulish", sans-serif;
+
+    --note-body-size: 15px;
+    --note-body-weight: 400;
+    --note-body-line-height: 1.62;
+    --note-body-tracking: 0em;
+    --note-body-font: "Geist", sans-serif;
+
+    --note-mono-size: 13px;
+    --note-mono-weight: 500;
+    --note-mono-line-height: 1.5;
+    --note-mono-tracking: 0em;
+    --note-mono-font: "Geist Mono", monospace;
+  }
+
+  .dark {
+    --note-canvas-bg: #16181C;
+    --note-page-bg: #1F2228;
+    --note-surface-bg: #272B33;
+    --note-text: #E3E6EC;
+    --note-muted: #9AA1AE;
+    --note-accent: #8EA8FF;
+    --note-border: #353B46;
+    --note-heading-color: #F3F5F9;
+  }
+
   html,
   body {
     overscroll-behavior: none;
@@ -233,6 +285,129 @@
     transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
     touch-action: manipulation;
   }
+}
+
+/* Semantic note style bindings (driven by styleConfigToCssVars without mutating note HTML) */
+.note-themed-canvas {
+  background-color: var(--note-canvas-bg);
+}
+
+.note-themed-page {
+  background-color: var(--note-page-bg);
+  color: var(--note-text);
+  border-color: var(--note-border);
+}
+
+.note-themed-surface {
+  background-color: var(--note-surface-bg);
+  color: var(--note-text);
+  border-color: var(--note-border);
+}
+
+.editor-sheet[data-style-active="true"] {
+  color: var(--note-text);
+  font-family: var(--note-body-font);
+  font-size: var(--note-body-size);
+  font-weight: var(--note-body-weight);
+  line-height: var(--note-body-line-height);
+  letter-spacing: var(--note-body-tracking);
+}
+
+.editor-sheet[data-style-active="true"] h1 {
+  color: var(--note-heading-color);
+  font-family: var(--note-h1-font);
+  font-size: var(--note-h1-size);
+  font-weight: var(--note-h1-weight);
+  line-height: var(--note-h1-line-height);
+  letter-spacing: var(--note-h1-tracking);
+}
+
+.editor-sheet[data-style-active="true"] h2 {
+  color: var(--note-heading-color);
+  font-family: var(--note-h2-font);
+  font-size: var(--note-h2-size);
+  font-weight: var(--note-h2-weight);
+  line-height: var(--note-h2-line-height);
+  letter-spacing: var(--note-h2-tracking);
+}
+
+.editor-sheet[data-style-active="true"] h3 {
+  color: var(--note-heading-color);
+  font-family: var(--note-h3-font);
+  font-size: var(--note-h3-size);
+  font-weight: var(--note-h3-weight);
+  line-height: var(--note-h3-line-height);
+  letter-spacing: var(--note-h3-tracking);
+}
+
+.editor-sheet[data-style-active="true"] code,
+.editor-sheet[data-style-active="true"] pre {
+  font-family: var(--note-mono-font);
+  font-size: var(--note-mono-size);
+  font-weight: var(--note-mono-weight);
+  line-height: var(--note-mono-line-height);
+  letter-spacing: var(--note-mono-tracking);
+}
+
+.editor-sheet[data-style-active="true"] hr {
+  border-color: var(--note-border);
+}
+
+.editor-sheet[data-style-active="true"] blockquote {
+  border-left: 3px solid var(--note-accent);
+  color: var(--note-muted);
+  padding-left: 0.875rem;
+}
+
+.editor-sheet[data-style-active="true"] th,
+.editor-sheet[data-style-active="true"] td {
+  border-color: var(--note-border);
+}
+
+.editor-sheet[data-style-active="true"] th {
+  background-color: var(--note-surface-bg);
+  color: var(--note-heading-color);
+}
+
+.editor-sheet[data-style-active="true"] a {
+  color: var(--note-accent);
+}
+
+/* Automatic hierarchical heading numbering when enabled in NoteStyleConfig */
+.editor-sheet[data-heading-numbering="true"] {
+  counter-reset: note-h1 note-h2 note-h3;
+}
+
+.editor-sheet[data-heading-numbering="true"] h1 {
+  counter-increment: note-h1;
+  counter-reset: note-h2 note-h3;
+}
+
+.editor-sheet[data-heading-numbering="true"] h1::before {
+  content: counter(note-h1) ". ";
+  color: var(--note-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-sheet[data-heading-numbering="true"] h2 {
+  counter-increment: note-h2;
+  counter-reset: note-h3;
+}
+
+.editor-sheet[data-heading-numbering="true"] h2::before {
+  content: counter(note-h1) "." counter(note-h2) " ";
+  color: var(--note-accent);
+  font-variant-numeric: tabular-nums;
+}
+
+.editor-sheet[data-heading-numbering="true"] h3 {
+  counter-increment: note-h3;
+}
+
+.editor-sheet[data-heading-numbering="true"] h3::before {
+  content: counter(note-h1) "." counter(note-h2) "." counter(note-h3) " ";
+  color: var(--note-muted);
+  font-variant-numeric: tabular-nums;
 }
 
 @layer utilities {

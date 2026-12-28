@@ -76,6 +76,7 @@ interface LibraryWorkspaceProps {
   onToggleDarkMode: () => void;
   onResetWorkspace: () => void;
   onOpenStylusSettings: (tab?: 'settings' | 'diagnostics') => void;
+  onOpenAdvancedSettings?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -109,6 +110,7 @@ export function LibraryWorkspace({
   onToggleDarkMode,
   onResetWorkspace,
   onOpenStylusSettings,
+  onOpenAdvancedSettings,
   onToast,
 }: LibraryWorkspaceProps) {
   const [activeCategory, setActiveCategory] = useState<LibraryCategory>('all');
@@ -749,6 +751,19 @@ export function LibraryWorkspace({
                 <PdfImportIcon className="w-4 h-4 text-ink-blue" />
                 <span>Import PDF</span>
               </button>
+              {onOpenAdvancedSettings && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileDrawerOpen(false);
+                    onOpenAdvancedSettings();
+                  }}
+                  className="w-full px-3.5 py-2.5 rounded-2xl flex items-center gap-3 text-dark-primary hover:bg-white/[0.08] font-label text-label-md"
+                >
+                  <Settings className="w-4 h-4 text-ink-blue" aria-hidden="true" />
+                  <span>Advanced settings</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -1892,6 +1907,20 @@ export function LibraryWorkspace({
               <PenTool className="w-4 h-4" aria-hidden="true" />
               Stylus &amp; Input Settings
             </button>
+
+            {onOpenAdvancedSettings && (
+              <button
+                type="button"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  onOpenAdvancedSettings();
+                }}
+                className="w-full py-gutter-sm rounded-full bg-dark-surface-container-low border border-dark-outline-variant/60 text-dark-primary hover:bg-dark-surface-container-highest transition-colors flex items-center justify-center gap-gutter-sm font-label text-label-md"
+              >
+                <Settings className="w-4 h-4 text-ink-blue" aria-hidden="true" />
+                Advanced settings
+              </button>
+            )}
 
             {onUpdateLockPolicy && (
               <button

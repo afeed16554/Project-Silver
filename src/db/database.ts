@@ -1,12 +1,21 @@
 import { openDB, type DBSchema, type IDBPDatabase } from 'idb';
-import { DEFAULT_STYLUS_SETTINGS, INITIAL_FOLDERS, INITIAL_NOTES } from '../data/seed';
+import {
+  DEFAULT_APP_ADVANCED_SETTINGS,
+  DEFAULT_STYLUS_SETTINGS,
+  INITIAL_FOLDERS,
+  INITIAL_NOTES,
+  mergeAppAdvancedSettings,
+} from '../data/seed';
 import type {
+  AppAdvancedSettings,
   FolderItem,
   NoteItem,
+  NoteTemplatePreset,
   StoredAttachmentRecord,
   StylusSettings,
   WorkspaceSnapshot,
 } from '../types';
+import { getResolvedStyleConfig, stripUndefinedDeep } from '../utils/stylePresets';
 
 interface NoteStylusDB extends DBSchema {
   notes: {
@@ -58,20 +67,46 @@ function getDB(): Promise<IDBPDatabase<NoteStylusDB>> {
 }
 
 function normalizeNote(raw: NoteItem): NoteItem {
-  return {
+  const normalized: NoteItem = {
     ...raw,
     tags: Array.isArray(raw.tags) ? raw.tags : [],
     pageSize: raw.pageSize ?? 'auto',
     pageOrientation: raw.pageOrientation ?? 'vertical',
-    editorPrefs: raw.editorPrefs ? { ...raw.editorPrefs } : undefined,
-    pages: (raw.pages ?? []).map((p) => ({
-      ...p,
-      strokes: Array.isArray(p.strokes) ? p.strokes : [],
-      attachments: Array.isArray(p.attachments) ? p.attachments : [],
-      stickyNotes: Array.isArray(p.stickyNotes) ? p.stickyNotes : [],
-      textBoxes: Array.isArray(p.textBoxes) ? p.textBoxes : [],
-    })),
+    pages: (raw.pages ?? []).map((p) => {
+      const page = {
+        ...p,
+        strokes: Array.isArray(p.strokes) ? p.strokes : [],
+        attachments: Array.isArray(p.attachments) ? p.attachments : [],
+        stickyNotes: Array.isArray(p.stickyNotes) ? p.stickyNotes : [],
+        textBoxes: Array.isArray(p.textBoxes) ? p.textBoxes : [],
+      };
+      if (Array.isArray(p.blocks)) {
+        page.blocks = p.blocks;
+      }
+      return page;
+    }),
   };
+  if (raw.editorPrefs) {
+    normalized.editorPrefs = { ...raw.editorPrefs };
+  }
+  if (raw.styleConfig) {
+    normalized.styleConfig = getResolvedStyleConfig(raw);
+  }
+  return stripUndefinedDeep(normalized);
+}
+
+function normalizeStyleTemplates(raw: unknown): NoteTemplatePreset[] {
+  if (!Array.isArray(raw)) return [];
+  return raw
+    .filter(
+      (item): item is NoteTemplatePreset =>
+        Boolean(item) &&
+        typeof item === 'object' &&
+        typeof (item as NoteTemplatePreset).id === 'string' &&
+        typeof (item as NoteTemplatePreset).name === 'string' &&
+        Boolean((item as NoteTemplatePreset).styleConfig),
+    )
+    .map((item) => stripUndefinedDeep(item));
 }
 
 const DEMO_NOTE_IDS = new Set([
@@ -100,6 +135,8 @@ export async function loadWorkspaceFromDB(): Promise<WorkspaceSnapshot> {
     await tx.objectStore('meta').put(null, 'lastOpenedId');
     await tx.objectStore('meta').put(true, 'darkMode');
     await tx.objectStore('meta').put(DEFAULT_STYLUS_SETTINGS, 'stylusSettings');
+    await tx.objectStore('meta').put(DEFAULT_APP_ADVANCED_SETTINGS, 'appSettings');
+    await tx.objectStore('meta').put([], 'savedStyleTemplates');
     await tx.objectStore('meta').put(DB_VERSION, 'schemaVersion');
     await tx.done;
 
@@ -109,6 +146,8 @@ export async function loadWorkspaceFromDB(): Promise<WorkspaceSnapshot> {
       lastOpenedId: null,
       darkMode: true,
       stylusSettings: DEFAULT_STYLUS_SETTINGS,
+      appSettings: mergeAppAdvancedSettings(DEFAULT_APP_ADVANCED_SETTINGS),
+      savedStyleTemplates: [],
     };
   }
 
@@ -130,13 +169,15 @@ export async function loadWorkspaceFromDB(): Promise<WorkspaceSnapshot> {
     await tx.done;
   }
 
-  const [notes, folders, lastOpenedId, darkMode, stylusSettings, lockPolicy] = await Promise.all([
+  const [notes, folders, lastOpenedId, darkMode, stylusSettings, appSettings, lockPolicy, savedStyleTemplates] = await Promise.all([
     db.getAll('notes'),
     db.getAll('folders'),
     db.get('meta', 'lastOpenedId') as Promise<string | null | undefined>,
     db.get('meta', 'darkMode') as Promise<boolean | undefined>,
     db.get('meta', 'stylusSettings') as Promise<StylusSettings | undefined>,
+    db.get('meta', 'appSettings') as Promise<Partial<AppAdvancedSettings> | undefined>,
     db.get('meta', 'lockPolicy') as Promise<import('../utils/noteSecurity').NoteLockPolicy | undefined>,
+    db.get('meta', 'savedStyleTemplates') as Promise<unknown>,
   ]);
 
   return {
@@ -145,13 +186,15 @@ export async function loadWorkspaceFromDB(): Promise<WorkspaceSnapshot> {
     lastOpenedId: lastOpenedId ?? notes[0]?.id ?? null,
     darkMode: darkMode ?? true,
     stylusSettings: { ...DEFAULT_STYLUS_SETTINGS, ...(stylusSettings ?? {}) },
+    appSettings: mergeAppAdvancedSettings(appSettings),
     lockPolicy,
+    savedStyleTemplates: normalizeStyleTemplates(savedStyleTemplates),
   };
 }
 
 export async function saveNoteToDB(note: NoteItem): Promise<void> {
   const db = await getDB();
-  await db.put('notes', note);
+  await db.put('notes', stripUndefinedDeep(note));
 }
 
 export async function deleteNoteFromDB(noteId: string): Promise<void> {
@@ -168,12 +211,17 @@ export async function deleteNoteFromDB(noteId: string): Promise<void> {
 
 export async function saveFolderToDB(folder: FolderItem): Promise<void> {
   const db = await getDB();
-  await db.put('folders', folder);
+  await db.put('folders', stripUndefinedDeep(folder));
 }
 
 export async function saveMetaToDB(key: string, value: unknown): Promise<void> {
   const db = await getDB();
-  await db.put('meta', value, key);
+  await db.put('meta', stripUndefinedDeep(value), key);
+}
+
+export async function saveStyleTemplatesToDB(templates: NoteTemplatePreset[]): Promise<void> {
+  const db = await getDB();
+  await db.put('meta', stripUndefinedDeep(templates), 'savedStyleTemplates');
 }
 
 export async function saveAttachmentToDB(record: StoredAttachmentRecord): Promise<void> {
@@ -213,6 +261,8 @@ export async function resetDatabaseToSeed(): Promise<WorkspaceSnapshot> {
   await tx.objectStore('meta').put(null, 'lastOpenedId');
   await tx.objectStore('meta').put(true, 'darkMode');
   await tx.objectStore('meta').put(DEFAULT_STYLUS_SETTINGS, 'stylusSettings');
+  await tx.objectStore('meta').put(DEFAULT_APP_ADVANCED_SETTINGS, 'appSettings');
+  await tx.objectStore('meta').put([], 'savedStyleTemplates');
   await tx.done;
 
   return {
@@ -221,5 +271,7 @@ export async function resetDatabaseToSeed(): Promise<WorkspaceSnapshot> {
     lastOpenedId: null,
     darkMode: true,
     stylusSettings: DEFAULT_STYLUS_SETTINGS,
+    appSettings: mergeAppAdvancedSettings(DEFAULT_APP_ADVANCED_SETTINGS),
+    savedStyleTemplates: [],
   };
 }

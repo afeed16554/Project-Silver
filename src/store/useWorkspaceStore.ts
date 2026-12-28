@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { DEFAULT_STYLUS_SETTINGS } from '../data/seed';
+import { DEFAULT_APP_ADVANCED_SETTINGS, DEFAULT_STYLUS_SETTINGS, mergeAppAdvancedSettings } from '../data/seed';
 import {
   deleteNoteFromDB,
   loadWorkspaceFromDB,
@@ -7,10 +7,28 @@ import {
   saveFolderToDB,
   saveMetaToDB,
   saveNoteToDB,
+  saveStyleTemplatesToDB,
 } from '../db/database';
 import { registerAndroidAppPause } from '../native/androidBridge';
 import { DEFAULT_NOTE_LOCK_POLICY, type NoteLockPolicy } from '../utils/noteSecurity';
-import type { EditorMode, FolderItem, NoteItem, NoteType, StylusSettings } from '../types';
+import {
+  cloneStyleConfig,
+  createStyleTemplatePreset,
+  getResolvedStyleConfig,
+  mergeStyleConfig,
+  stripUndefinedDeep,
+} from '../utils/stylePresets';
+import type {
+  AppAdvancedSettings,
+  EditorMode,
+  FolderItem,
+  NoteItem,
+  NoteStyleConfigPatch,
+  NoteTemplateCategory,
+  NoteTemplatePreset,
+  NoteType,
+  StylusSettings,
+} from '../types';
 
 function formatTimeNow(): string {
   const d = new Date();
@@ -42,7 +60,11 @@ export function useWorkspaceStore() {
   const [lastOpenedId, setLastOpenedId] = useState<string | null>(null);
   const [darkMode, setDarkMode] = useState(true);
   const [stylusSettings, setStylusSettings] = useState<StylusSettings>(DEFAULT_STYLUS_SETTINGS);
+  const [appSettings, setAppSettings] = useState<AppAdvancedSettings>(() =>
+    mergeAppAdvancedSettings(DEFAULT_APP_ADVANCED_SETTINGS),
+  );
   const [lockPolicy, setLockPolicy] = useState<NoteLockPolicy>(DEFAULT_NOTE_LOCK_POLICY);
+  const [savedStyleTemplates, setSavedStyleTemplates] = useState<NoteTemplatePreset[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [saveStatus, setSaveStatus] = useState<'idle' | 'saving' | 'saved' | 'error'>('idle');
@@ -110,7 +132,9 @@ export function useWorkspaceStore() {
         setLastOpenedId(snap.lastOpenedId);
         setDarkMode(snap.darkMode);
         setStylusSettings(snap.stylusSettings);
+        setAppSettings(mergeAppAdvancedSettings(snap.appSettings));
         if (snap.lockPolicy) setLockPolicy(snap.lockPolicy);
+        setSavedStyleTemplates(Array.isArray(snap.savedStyleTemplates) ? snap.savedStyleTemplates : []);
         setLoading(false);
       })
       .catch((err) => {
@@ -324,10 +348,104 @@ export function useWorkspaceStore() {
     });
   }, []);
 
+  const updateAppSettings = useCallback((patch: Partial<AppAdvancedSettings>) => {
+    setAppSettings((prev) => {
+      const next = mergeAppAdvancedSettings({ ...prev, ...patch });
+      void saveMetaToDB('appSettings', next);
+      return next;
+    });
+  }, []);
+
   const updateLockPolicy = useCallback((next: NoteLockPolicy) => {
     setLockPolicy(next);
     void saveMetaToDB('lockPolicy', next);
   }, []);
+
+  const saveStyleTemplate = useCallback((template: NoteTemplatePreset) => {
+    const cleaned = stripUndefinedDeep(template);
+    setSavedStyleTemplates((prev) => {
+      const idx = prev.findIndex((t) => t.id === cleaned.id);
+      const next =
+        idx >= 0
+          ? prev.map((t, i) => (i === idx ? { ...cleaned, updatedAt: Date.now() } : t))
+          : [cleaned, ...prev];
+      void saveStyleTemplatesToDB(next);
+      return next;
+    });
+  }, []);
+
+  const deleteStyleTemplate = useCallback((templateId: string) => {
+    setSavedStyleTemplates((prev) => {
+      const next = prev.filter((t) => t.id !== templateId);
+      void saveStyleTemplatesToDB(next);
+      return next;
+    });
+  }, []);
+
+  const updateNoteStyleConfig = useCallback(
+    (noteId: string, patch: NoteStyleConfigPatch, options?: { immediate?: boolean }) => {
+      updateNote(
+        noteId,
+        (note) => {
+          const base = getResolvedStyleConfig(note);
+          return {
+            ...note,
+            styleConfig: stripUndefinedDeep(mergeStyleConfig(base, patch)),
+          };
+        },
+        options,
+      );
+    },
+    [updateNote],
+  );
+
+  const applyStyleTemplateToNote = useCallback(
+    (noteId: string, template: NoteTemplatePreset, options?: { includeStarterBlocks?: boolean }) => {
+      updateNote(
+        noteId,
+        (note) => {
+          const next: NoteItem = {
+            ...note,
+            styleConfig: stripUndefinedDeep(cloneStyleConfig(template.styleConfig)),
+          };
+          if (options?.includeStarterBlocks && template.starterBlocks?.length && note.pages.length > 0) {
+            const firstPage = note.pages[0];
+            const existingBlocks = firstPage.blocks ?? [];
+            const clonedBlocks = stripUndefinedDeep(
+              JSON.parse(JSON.stringify(template.starterBlocks)) as typeof existingBlocks,
+            );
+            next.pages = note.pages.map((p, i) =>
+              i === 0 ? { ...p, blocks: [...existingBlocks, ...clonedBlocks] } : p,
+            );
+          }
+          return next;
+        },
+        { immediate: true },
+      );
+    },
+    [updateNote],
+  );
+
+  const cloneStyleTemplateFromNote = useCallback(
+    (
+      noteId: string,
+      name: string,
+      category: NoteTemplateCategory = 'custom',
+      includeBlocks = false,
+    ): NoteTemplatePreset | null => {
+      const source = notesRef.current.find((n) => n.id === noteId);
+      if (!source) return null;
+      const preset = createStyleTemplatePreset({
+        name,
+        category,
+        styleConfig: getResolvedStyleConfig(source),
+        starterBlocks: includeBlocks ? source.pages[0]?.blocks : undefined,
+      });
+      saveStyleTemplate(preset);
+      return preset;
+    },
+    [saveStyleTemplate],
+  );
 
   const resetWorkspace = useCallback(async () => {
     const snap = await resetDatabaseToSeed();
@@ -336,7 +454,9 @@ export function useWorkspaceStore() {
     setLastOpenedId(snap.lastOpenedId);
     setDarkMode(snap.darkMode);
     setStylusSettings(snap.stylusSettings);
+    setAppSettings(mergeAppAdvancedSettings(snap.appSettings));
     setLockPolicy(DEFAULT_NOTE_LOCK_POLICY);
+    setSavedStyleTemplates(snap.savedStyleTemplates ?? []);
   }, []);
 
   return {
@@ -345,7 +465,9 @@ export function useWorkspaceStore() {
     lastOpenedId,
     darkMode,
     stylusSettings,
+    appSettings,
     lockPolicy,
+    savedStyleTemplates,
     loading,
     error,
     saveStatus,
@@ -358,7 +480,13 @@ export function useWorkspaceStore() {
     createFolder,
     toggleDarkMode,
     updateStylusSettings,
+    updateAppSettings,
     updateLockPolicy,
+    saveStyleTemplate,
+    deleteStyleTemplate,
+    updateNoteStyleConfig,
+    applyStyleTemplateToNote,
+    cloneStyleTemplateFromNote,
     resetWorkspace,
     flushPendingSaves,
   };

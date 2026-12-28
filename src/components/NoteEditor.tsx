@@ -90,7 +90,13 @@ import {
   toggleTableHeaderRow,
   type ActiveTableContext,
 } from '../utils/tableDom';
+import {
+  getToolbarItemOrderIndex,
+  isToolbarItemVisible,
+  parseWebPreviewMeta,
+} from '../utils/linkAndPaste';
 import type {
+  AppAdvancedSettings,
   AttachmentCrop,
   AttachmentKind,
   AttachmentRef,
@@ -160,6 +166,7 @@ interface NoteEditorProps {
   note: NoteItem;
   folders: FolderItem[];
   stylusSettings: StylusSettings;
+  appSettings?: AppAdvancedSettings;
   lockPolicy?: NoteLockPolicy;
   saveStatus: 'idle' | 'saving' | 'saved' | 'error';
   onUpdateNote: (
@@ -172,6 +179,7 @@ interface NoteEditorProps {
   onDeleteNote: (noteId: string) => void;
   onBack: () => void;
   onOpenStylusSettings: (tab?: 'settings' | 'diagnostics') => void;
+  onOpenAdvancedSettings?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -347,6 +355,7 @@ export function NoteEditor({
   note,
   folders,
   stylusSettings,
+  appSettings,
   lockPolicy = DEFAULT_NOTE_LOCK_POLICY,
   saveStatus,
   onUpdateNote,
@@ -355,6 +364,7 @@ export function NoteEditor({
   onDeleteNote,
   onBack,
   onOpenStylusSettings,
+  onOpenAdvancedSettings,
   onToast,
 }: NoteEditorProps) {
   const initialPrefs = useMemo(() => resolveEditorPrefs(note), [note.id]);
@@ -362,6 +372,8 @@ export function NoteEditor({
   const lastEditModeRef = useRef<'stylus' | 'typing'>(
     note.defaultEditorMode === 'typing' ? 'typing' : 'stylus',
   );
+  const [navBarHiddenByInk, setNavBarHiddenByInk] = useState(false);
+  const navSwipeStartYRef = useRef<number | null>(null);
 
   // Horizontal sliding toolbar scroll state
   const toolbarScrollRef = useRef<HTMLDivElement | null>(null);
@@ -785,13 +797,44 @@ export function NoteEditor({
     (next: EditorMode) => {
       flushAllTypingHtml();
       setMode(next);
+      if (next !== 'stylus') setNavBarHiddenByInk(false);
     },
     [flushAllTypingHtml],
   );
 
-  const handleDrawingStateChange = useCallback((drawing: boolean) => {
-    isDrawingRef.current = drawing;
-  }, []);
+  const handleDrawingStateChange = useCallback(
+    (drawing: boolean) => {
+      isDrawingRef.current = drawing;
+      if (drawing && appSettings?.hideNavigationBarWhileHandwriting && mode === 'stylus') {
+        setNavBarHiddenByInk(true);
+      }
+    },
+    [appSettings?.hideNavigationBarWhileHandwriting, mode],
+  );
+
+  const handleConvertStrokesToText = useCallback(
+    (pageIndex: number, text: string) => {
+      const targetPage = note.pages[pageIndex];
+      if (!targetPage || !text) return;
+      const escaped = text
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;');
+      const nextHtml = `${targetPage.html || ''}<p>${escaped}</p>`;
+      onUpdateNote(
+        note.id,
+        (prev) => ({
+          ...prev,
+          excerpt: pageIndex === 0 ? stripHtmlToExcerpt(nextHtml) : prev.excerpt,
+          pages: prev.pages.map((p, i) => (i === pageIndex ? { ...p, html: nextHtml } : p)),
+        }),
+        { immediate: true },
+      );
+      const typingEl = pageHandlesRef.current.get(targetPage.id)?.getTypingEl();
+      if (typingEl) typingEl.innerHTML = nextHtml;
+    },
+    [note.id, note.pages, onUpdateNote],
+  );
 
   // Measure available viewport width AND unscaled page layout width/height so CSS zoom adapts cleanly across resizes without clipping
   useEffect(() => {
@@ -2640,31 +2683,42 @@ export function NoteEditor({
                 aria-label="Stylus tools"
                 className={`${isLandscapeMobile ? 'h-10 gap-1.5 px-2.5' : 'h-12 gap-gutter-sm px-gutter-md'} w-full overflow-x-auto no-scrollbar touch-pan-x scroll-smooth flex items-center`}
               >
-                <div className="flex items-center gap-gutter-xs shrink-0">
-              <button
-                type="button"
-                aria-label="Undo"
-                title="Undo (15 versions kept)"
-                onClick={handleEditorUndo}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
-              >
-                <Undo2 className="w-4 h-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Redo"
-                title="Redo (15 versions kept)"
-                onClick={handleEditorRedo}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
-              >
-                <Redo2 className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
+                {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'undoRedo') && (
+                  <div
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'undoRedo') }}
+                    className="flex items-center gap-gutter-xs shrink-0"
+                  >
+                    <button
+                      type="button"
+                      aria-label="Undo"
+                      title="Undo (15 versions kept)"
+                      onClick={handleEditorUndo}
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                    >
+                      <Undo2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Redo"
+                      title="Redo (15 versions kept)"
+                      onClick={handleEditorRedo}
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                    >
+                      <Redo2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
 
-            <span className="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true" />
+            <span className="h-5 w-px bg-dark-outline-variant shrink-0 hidden" aria-hidden="true" />
 
             {/* Customizable Toolbar Swatches (updates active Pen, Highlighter, Laser, or Tape color) */}
-            <div className="flex items-center gap-gutter-sm shrink-0" role="group" aria-label="Ink color">
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'swatches') && (
+            <div
+              style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'swatches') }}
+              className="flex items-center gap-gutter-sm shrink-0"
+              role="group"
+              aria-label="Ink color"
+            >
               {toolbarSwatches.map((swColor, idx) => {
                 const activeHex =
                   drawingTool === 'highlighter'
@@ -2742,12 +2796,12 @@ export function NoteEditor({
                 className="w-5 h-5 rounded-full rainbow-swatch border border-white/30 hover:scale-110 transition-transform"
               />
             </div>
-
-            <span className="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true" />
+            )}
 
             {/* Primary Stylus Modes: Pen / Highlighter / Laser / Tape / Eraser */}
-            <div className="flex items-center gap-gutter-xs shrink-0" role="group" aria-label="Drawing tool">
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'pen') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'pen') }}
                 type="button"
                 aria-label="Pen and pencil options"
                 title="Pen / Pencil"
@@ -2764,7 +2818,10 @@ export function NoteEditor({
               >
                 <PenStyleIcon penType={penType} className="w-4 h-4" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'highlighter') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'highlighter') }}
                 type="button"
                 aria-label="Highlighter options"
                 title="Highlighter"
@@ -2783,7 +2840,10 @@ export function NoteEditor({
               >
                 <HighlighterToolIcon className="w-4 h-4" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'laser') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'laser') }}
                 type="button"
                 aria-label="Laser pointer options"
                 title="Laser pointer"
@@ -2800,7 +2860,10 @@ export function NoteEditor({
               >
                 <LaserPointerIcon className="w-4 h-4" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'tape') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'tape') }}
                 type="button"
                 aria-label="Masking tape options"
                 title="Masking tape"
@@ -2817,7 +2880,10 @@ export function NoteEditor({
               >
                 <MaskingTapeIcon className="w-4 h-4" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'eraser') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'eraser') }}
                 type="button"
                 aria-label="Eraser options"
                 title="Eraser"
@@ -2834,10 +2900,16 @@ export function NoteEditor({
               >
                 <EraserToolIcon className="w-4 h-4" />
               </button>
-            </div>
+            )}
 
             {/* Stroke Widths */}
-            <div className="flex items-center gap-gutter-xs shrink-0" role="group" aria-label="Stroke width">
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'width') && (
+            <div
+              style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'width') }}
+              className="flex items-center gap-gutter-xs shrink-0"
+              role="group"
+              aria-label="Stroke width"
+            >
               {[
                 { w: 2, h: 'h-0.5', label: 'Thin stroke' },
                 { w: 4, h: 'h-1', label: 'Medium stroke' },
@@ -2856,61 +2928,75 @@ export function NoteEditor({
                 </button>
               ))}
             </div>
+            )}
 
-            <span className="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true" />
-
-            {/* Utilities */}
-            <div className="flex items-center gap-gutter-xs shrink-0">
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'lasso') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'lasso') }}
                 type="button"
                 aria-label="Lasso select"
                 title="Lasso selection"
                 onClick={() => setDrawingTool('lasso')}
-                className={`w-8 h-8 rounded-full flex items-center justify-center hover:bg-dark-surface-container-highest ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:bg-dark-surface-container-highest ${
                   drawingTool === 'lasso' ? 'bg-dark-surface-container-highest text-ink-blue' : 'text-dark-on-surface'
                 }`}
               >
                 <LassoSelectIcon className="w-4 h-4" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'shapes') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'shapes') }}
                 type="button"
                 aria-label="Shapes"
                 onClick={() => {
                   setDrawingTool('shape');
                   setOpenMenu((m) => (m === 'shapes' ? null : 'shapes'));
                 }}
-                className={`w-8 h-8 rounded-full flex items-center justify-center hover:bg-dark-surface-container-highest ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:bg-dark-surface-container-highest ${
                   drawingTool === 'shape' ? 'bg-dark-surface-container-highest text-ink-blue' : 'text-dark-on-surface'
                 }`}
               >
                 <Shapes className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'equation') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'equation') }}
                 type="button"
                 aria-label="Insert LaTeX equation"
                 title="Equation creator (LaTeX)"
                 onClick={() => openEquationCreator()}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Sigma className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'attach') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'attach') }}
                 type="button"
                 aria-label="Attach file"
                 onClick={() => setOpenMenu((m) => (m === 'attach' ? null : 'attach'))}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Paperclip className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'link') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'link') }}
                 type="button"
                 aria-label="Insert link"
                 onClick={() => setOpenMenu((m) => (m === 'link' ? null : 'link'))}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Link2 className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'inkLayer') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'inkLayer') }}
                 type="button"
                 aria-label="Toggle ink layer"
                 title={inkLayerVisible ? 'Hide ink layer' : 'Show ink layer'}
@@ -2918,7 +3004,7 @@ export function NoteEditor({
                   setInkLayerVisible((v) => !v);
                   onToast(inkLayerVisible ? 'Ink layer hidden' : 'Ink layer visible');
                 }}
-                className={`w-8 h-8 rounded-full flex items-center justify-center hover:bg-dark-surface-container-highest ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:bg-dark-surface-container-highest ${
                   inkLayerVisible ? 'text-dark-on-surface' : 'text-dark-on-surface-variant opacity-55'
                 }`}
               >
@@ -2928,43 +3014,51 @@ export function NoteEditor({
                   <EyeOff className="w-4 h-4" aria-hidden="true" />
                 )}
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'pageSorter') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'pageSorter') }}
                 type="button"
                 aria-label="Page sorter"
                 onClick={() => setPageSorterOpen((v) => !v)}
-                className={`w-8 h-8 rounded-full flex items-center justify-center hover:bg-dark-surface-container-highest ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:bg-dark-surface-container-highest ${
                   pageSorterOpen ? 'bg-dark-surface-container-highest text-ink-blue' : 'text-dark-on-surface'
                 }`}
               >
                 <FileStack className="w-4 h-4" aria-hidden="true" />
               </button>
-              <button
-                type="button"
-                aria-label="Voice memo"
-                onClick={() => void toggleRecording()}
-                className={`w-8 h-8 rounded-full flex items-center justify-center hover:bg-dark-surface-container-highest ${
-                  isRecording ? 'text-ink-red bg-dark-surface-container-highest' : 'text-dark-on-surface'
-                }`}
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'voice') && (
+              <div
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'voice') }}
+                className="flex items-center gap-gutter-xs shrink-0"
               >
-                <Mic className="w-4 h-4" aria-hidden="true" />
-              </button>
+                <button
+                  type="button"
+                  aria-label="Voice memo"
+                  onClick={() => void toggleRecording()}
+                  className={`w-8 h-8 rounded-full flex items-center justify-center hover:bg-dark-surface-container-highest ${
+                    isRecording ? 'text-ink-red bg-dark-surface-container-highest' : 'text-dark-on-surface'
+                  }`}
+                >
+                  <Mic className="w-4 h-4" aria-hidden="true" />
+                </button>
+                <button
+                  type="button"
+                  aria-label="Record audio"
+                  onClick={() => void toggleRecording()}
+                  className={`px-gutter-sm h-7 rounded-sm border flex items-center gap-gutter-xs hover:bg-dark-surface-container-highest ${
+                    isRecording ? 'border-ink-red text-ink-red' : 'border-dark-outline-variant text-dark-on-surface'
+                  }`}
+                >
+                  <span className={`w-2 h-2 rounded-full bg-ink-red ${isRecording ? 'animate-pulse' : ''}`} aria-hidden="true" />
+                  <span className="font-mono text-mono-sm tabular-nums">{isRecording ? recLabel : 'REC'}</span>
+                </button>
+              </div>
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'canvasLock') && (
               <button
-                type="button"
-                aria-label="Record audio"
-                onClick={() => void toggleRecording()}
-                className={`px-gutter-sm h-7 rounded-sm border flex items-center gap-gutter-xs hover:bg-dark-surface-container-highest ${
-                  isRecording ? 'border-ink-red text-ink-red' : 'border-dark-outline-variant text-dark-on-surface'
-                }`}
-              >
-                <span className={`w-2 h-2 rounded-full bg-ink-red ${isRecording ? 'animate-pulse' : ''}`} aria-hidden="true" />
-                <span className="font-mono text-mono-sm tabular-nums">{isRecording ? recLabel : 'REC'}</span>
-              </button>
-            </div>
-
-            <span className="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true" />
-
-            <div className="flex items-center gap-gutter-xs shrink-0">
-              <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'canvasLock') }}
                 type="button"
                 aria-label={canvasLocked ? 'Unlock zoom & scroll' : 'Lock zoom & scroll'}
                 title={
@@ -2980,20 +3074,25 @@ export function NoteEditor({
                       : 'Zoom & scroll locked — drawing stays enabled',
                   );
                 }}
-                className={`w-8 h-8 rounded-full flex items-center justify-center hover:bg-dark-surface-container-highest ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:bg-dark-surface-container-highest ${
                   canvasLocked ? 'text-ink-blue bg-dark-surface-container-highest' : 'text-dark-on-surface'
                 }`}
               >
                 {canvasLocked ? <Lock className="w-4 h-4" aria-hidden="true" /> : <Unlock className="w-4 h-4" aria-hidden="true" />}
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'share') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'share') }}
                 type="button"
                 aria-label="Share note"
                 onClick={() => void handleShare()}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Share2 className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            <div style={{ order: 999 }} className="flex items-center shrink-0">
               <button
                 type="button"
                 aria-label="More options"
@@ -3014,39 +3113,46 @@ export function NoteEditor({
                 aria-label="Typing formatting tools"
                 className={`${isLandscapeMobile ? 'h-10 gap-1.5 px-2.5' : 'h-12 gap-gutter-sm px-gutter-md'} w-full overflow-x-auto no-scrollbar touch-pan-x scroll-smooth flex items-center`}
               >
-                <div className="flex items-center gap-gutter-xs shrink-0">
-              <button
-                type="button"
-                aria-label="Undo"
-                title="Undo (15 versions kept)"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  captureTypingSelection();
-                }}
-                onClick={handleEditorUndo}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
-              >
-                <Undo2 className="w-4 h-4" aria-hidden="true" />
-              </button>
-              <button
-                type="button"
-                aria-label="Redo"
-                title="Redo (15 versions kept)"
-                onMouseDown={(e) => {
-                  e.preventDefault();
-                  captureTypingSelection();
-                }}
-                onClick={handleEditorRedo}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
-              >
-                <Redo2 className="w-4 h-4" aria-hidden="true" />
-              </button>
-            </div>
-
-            <span className="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true" />
+                {isToolbarItemVisible(appSettings?.typingToolbarItems, 'undoRedo') && (
+                  <div
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'undoRedo') }}
+                    className="flex items-center gap-gutter-xs shrink-0"
+                  >
+                    <button
+                      type="button"
+                      aria-label="Undo"
+                      title="Undo (15 versions kept)"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        captureTypingSelection();
+                      }}
+                      onClick={handleEditorUndo}
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                    >
+                      <Undo2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Redo"
+                      title="Redo (15 versions kept)"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        captureTypingSelection();
+                      }}
+                      onClick={handleEditorRedo}
+                      className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                    >
+                      <Redo2 className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
 
             {/* Clean B / I / U + Single Text Color Dot + Highlight + Color Wheel */}
-            <div className="flex items-center gap-gutter-xs shrink-0">
+            {isToolbarItemVisible(appSettings?.typingToolbarItems, 'textStyle') && (
+            <div
+              style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'textStyle') }}
+              className="flex items-center gap-gutter-xs shrink-0"
+            >
               <button
                 type="button"
                 aria-label="Bold"
@@ -3128,8 +3234,13 @@ export function NoteEditor({
                 className="w-5 h-5 mx-0.5 rounded-full rainbow-swatch border border-white/30 hover:scale-110 transition-transform"
               />
             </div>
+            )}
 
-            <div className="flex items-center gap-gutter-xs shrink-0">
+            {isToolbarItemVisible(appSettings?.typingToolbarItems, 'listsAndAlign') && (
+            <div
+              style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'listsAndAlign') }}
+              className="flex items-center gap-gutter-xs shrink-0"
+            >
               <button
                 type="button"
                 aria-label="Insert checklist"
@@ -3196,10 +3307,13 @@ export function NoteEditor({
                 <ArrowUpDown className="w-4 h-4" aria-hidden="true" />
               </button>
             </div>
+            )}
 
-            <span className="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true" />
-
-            <div className="flex items-center gap-gutter-sm shrink-0">
+            {isToolbarItemVisible(appSettings?.typingToolbarItems, 'typography') && (
+            <div
+              style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'typography') }}
+              className="flex items-center gap-gutter-sm shrink-0"
+            >
               <button
                 type="button"
                 onMouseDown={(e) => {
@@ -3262,11 +3376,11 @@ export function NoteEditor({
                 </button>
               </div>
             </div>
+            )}
 
-            <span className="h-5 w-px bg-dark-outline-variant shrink-0" aria-hidden="true" />
-
-            <div className="flex items-center gap-gutter-xs shrink-0">
+            {isToolbarItemVisible(appSettings?.typingToolbarItems, 'superscript') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'superscript') }}
                 type="button"
                 aria-label="Superscript"
                 title="Superscript"
@@ -3275,21 +3389,27 @@ export function NoteEditor({
                   captureTypingSelection();
                 }}
                 onClick={() => execFormat('superscript')}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Superscript className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.typingToolbarItems, 'equation') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'equation') }}
                 type="button"
                 aria-label="Insert LaTeX equation"
                 title="Equation creator (LaTeX)"
                 onMouseDown={(e) => e.preventDefault()}
                 onClick={() => openEquationCreator()}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Sigma className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.typingToolbarItems, 'table') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'table') }}
                 type="button"
                 aria-label="Insert table"
                 onMouseDown={(e) => {
@@ -3297,19 +3417,25 @@ export function NoteEditor({
                   captureTypingSelection();
                 }}
                 onClick={insertTable}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Table className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.typingToolbarItems, 'attach') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'attach') }}
                 type="button"
                 aria-label="Attach file"
                 onClick={() => setOpenMenu((m) => (m === 'attach' ? null : 'attach'))}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Paperclip className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.typingToolbarItems, 'link') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'link') }}
                 type="button"
                 aria-label="Insert link"
                 onMouseDown={(e) => {
@@ -3320,26 +3446,32 @@ export function NoteEditor({
                   captureTypingSelection();
                   setOpenMenu((m) => (m === 'link' ? null : 'link'));
                 }}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Link2 className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.typingToolbarItems, 'voice') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'voice') }}
                 type="button"
                 aria-label="Voice recording"
                 onClick={() => void toggleRecording()}
-                className={`w-8 h-8 rounded-full flex items-center justify-center hover:bg-dark-surface-container-highest ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:bg-dark-surface-container-highest ${
                   isRecording ? 'text-ink-red bg-ink-red/15' : 'text-dark-on-surface'
                 }`}
               >
                 <Mic className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.typingToolbarItems, 'inkLayer') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'inkLayer') }}
                 type="button"
                 aria-label="Toggle ink layer"
                 title={inkLayerVisible ? 'Hide ink layer' : 'Show ink layer'}
                 onClick={() => setInkLayerVisible((v) => !v)}
-                className={`w-8 h-8 rounded-full flex items-center justify-center hover:bg-dark-surface-container-highest ${
+                className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 hover:bg-dark-surface-container-highest ${
                   inkLayerVisible ? 'text-dark-on-surface' : 'text-dark-on-surface-variant opacity-55'
                 }`}
               >
@@ -3349,22 +3481,30 @@ export function NoteEditor({
                   <EyeOff className="w-4 h-4" aria-hidden="true" />
                 )}
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.typingToolbarItems, 'pageSorter') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'pageSorter') }}
                 type="button"
                 aria-label="Page sorter"
                 onClick={() => setPageSorterOpen((v) => !v)}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <FileStack className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            {isToolbarItemVisible(appSettings?.typingToolbarItems, 'share') && (
               <button
+                style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'share') }}
                 type="button"
                 aria-label="Share document"
                 onClick={() => void handleShare()}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-dark-on-surface hover:bg-dark-surface-container-highest"
+                className="w-8 h-8 rounded-full flex items-center justify-center shrink-0 text-dark-on-surface hover:bg-dark-surface-container-highest"
               >
                 <Share2 className="w-4 h-4" aria-hidden="true" />
               </button>
+            )}
+            <div style={{ order: 999 }} className="flex items-center shrink-0">
               <button
                 type="button"
                 aria-label="More options"
@@ -3373,8 +3513,8 @@ export function NoteEditor({
               >
                 <MoreVertical className="w-4 h-4" aria-hidden="true" />
               </button>
-                </div>
-              </div>
+            </div>
+          </div>
             )}
           </div>
         )}
@@ -3572,56 +3712,76 @@ export function NoteEditor({
         </div>
       )}
 
-      {/* Floating Link Action Pill */}
-      {mode === 'typing' && activeLinkEl && (() => {
-        const safeHref = sanitizeHrefUrl(activeLinkEl.getAttribute('href') ?? '');
+      {/* Floating Link Action & Web Preview Card */}
+      {mode === 'typing' && activeLinkEl && (appSettings?.showLinksInNotes ?? true) && (() => {
+        const rawHref = activeLinkEl.getAttribute('href') ?? '';
+        const safeHref = sanitizeHrefUrl(rawHref);
+        const preview = appSettings?.showWebPreviews ? parseWebPreviewMeta(rawHref) : null;
         return (
           <div
             role="toolbar"
             aria-label="Hyperlink actions"
-            className={`fixed left-1/2 -translate-x-1/2 z-40 flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-dark-surface-container/95 backdrop-blur-2xl border border-white/15 shadow-[0_14px_34px_rgba(0,0,0,0.55)] animate-menu-in ${
+            className={`fixed left-1/2 -translate-x-1/2 z-40 max-w-[92vw] flex flex-col gap-2 px-3.5 py-2.5 rounded-2xl bg-dark-surface-container/95 backdrop-blur-2xl border border-white/15 shadow-[0_18px_40px_rgba(0,0,0,0.6)] animate-menu-in ${
               useThumbDock ? 'bottom-[138px]' : 'bottom-20'
             }`}
           >
-            <Link2 className="w-3.5 h-3.5 text-ink-blue shrink-0" aria-hidden="true" />
-            <span className="text-[11px] font-mono text-dark-on-surface-variant max-w-[180px] truncate">
-              {safeHref || activeLinkEl.getAttribute('href')}
-            </span>
-            {safeHref && (
-              <a
-                href={safeHref}
-                target={safeHref.startsWith('#') ? undefined : '_blank'}
-                rel="noopener noreferrer"
-                className="px-2 py-0.5 rounded-full text-[11px] font-label text-ink-blue hover:bg-white/10 flex items-center gap-1"
-              >
-                <ExternalLink className="w-3 h-3" aria-hidden="true" />
-                Open
-              </a>
+            {preview && (
+              <div className="flex items-start gap-2.5 pb-1.5 border-b border-white/10">
+                <div className="w-8 h-8 rounded-lg bg-ink-blue/15 text-ink-blue flex items-center justify-center shrink-0 mt-0.5 font-mono text-[11px] font-bold uppercase">
+                  {preview.host.slice(0, 2)}
+                </div>
+                <div className="min-w-0 flex-1 flex flex-col">
+                  <span className="text-[13px] font-semibold text-dark-primary truncate">
+                    {preview.titleGuess}
+                  </span>
+                  <span className="text-[11px] font-mono text-dark-on-surface-variant truncate">
+                    {preview.protocol} · {preview.host}
+                    {preview.pathSummary !== '/' ? preview.pathSummary : ''}
+                  </span>
+                </div>
+              </div>
             )}
-            <button
-              type="button"
-              onClick={() => {
-                setLinkText(activeLinkEl.textContent ?? '');
-                setLinkUrl(activeLinkEl.getAttribute('href') ?? 'https://');
-                setOpenMenu('link');
-              }}
-              className="px-2 py-0.5 rounded-full text-[11px] font-label text-dark-on-surface hover:bg-white/10"
-            >
-              Edit
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                const textNode = document.createTextNode(activeLinkEl.textContent ?? '');
-                activeLinkEl.parentNode?.replaceChild(textNode, activeLinkEl);
-                setActiveLinkEl(null);
-                saveTypingHtml();
-                onToast('Removed link');
-              }}
-              className="px-2 py-0.5 rounded-full text-[11px] font-label text-ink-red hover:bg-ink-red/10"
-            >
-              Remove
-            </button>
+            <div className="flex items-center gap-1.5">
+              <Link2 className="w-3.5 h-3.5 text-ink-blue shrink-0" aria-hidden="true" />
+              <span className="text-[11px] font-mono text-dark-on-surface-variant max-w-[180px] truncate">
+                {safeHref || rawHref}
+              </span>
+              {safeHref && (
+                <a
+                  href={safeHref}
+                  target={safeHref.startsWith('#') ? undefined : '_blank'}
+                  rel="noopener noreferrer"
+                  className="px-2 py-0.5 rounded-full text-[11px] font-label text-ink-blue hover:bg-white/10 flex items-center gap-1"
+                >
+                  <ExternalLink className="w-3 h-3" aria-hidden="true" />
+                  Open
+                </a>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  setLinkText(activeLinkEl.textContent ?? '');
+                  setLinkUrl(rawHref || 'https://');
+                  setOpenMenu('link');
+                }}
+                className="px-2 py-0.5 rounded-full text-[11px] font-label text-dark-on-surface hover:bg-white/10"
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const textNode = document.createTextNode(activeLinkEl.textContent ?? '');
+                  activeLinkEl.parentNode?.replaceChild(textNode, activeLinkEl);
+                  setActiveLinkEl(null);
+                  saveTypingHtml();
+                  onToast('Removed link');
+                }}
+                className="px-2 py-0.5 rounded-full text-[11px] font-label text-ink-red hover:bg-ink-red/10"
+              >
+                Remove
+              </button>
+            </div>
           </div>
         );
       })()}
@@ -3656,6 +3816,8 @@ export function NoteEditor({
           handleWorkspaceWheel(e);
         }}
         className={`w-full h-full flex-1 min-h-0 z-10 overscroll-contain ${
+          appSettings?.hideScrollBarWhileEditing && mode !== 'reading' ? 'no-scrollbar' : ''
+        } ${
           canvasLocked ? 'touch-none' : 'touch-pan-x touch-pan-y'
         } ${
           useThumbDock
@@ -3853,6 +4015,18 @@ export function NoteEditor({
                   }}
                   onEditEquation={(pIdx, eq) => openEquationCreator(eq, pIdx)}
                   onTypingSnapshot={recordTypingSnapshot}
+                  appSettings={appSettings}
+                  onQuickSelectTool={(tool) => setDrawingTool(tool)}
+                  onQuickSelectColor={(hex) => {
+                    if (drawingTool === 'highlighter') {
+                      setHighlighterConfig((prev) => ({ ...prev, color: hex }));
+                    } else if (drawingTool === 'tape') {
+                      setTapeConfig((prev) => ({ ...prev, mode: 'color', pattern: 'solid', color: hex }));
+                    } else {
+                      setCurrentColor(hex);
+                    }
+                  }}
+                  onConvertStrokesToText={handleConvertStrokesToText}
                 />
               </div>
             ))}
@@ -3945,16 +4119,43 @@ export function NoteEditor({
       </div>
 
       {/* ==================== DUAL-ROW THUMB DOCK (Mobile & One-Hand DeX Mode) ==================== */}
-      {useThumbDock && mode !== 'reading' && (
+      {useThumbDock && mode !== 'reading' && navBarHiddenByInk && appSettings?.hideNavigationBarWhileHandwriting && (
+        <button
+          type="button"
+          aria-label="Swipe up or tap to show navigation toolbar"
+          onClick={() => setNavBarHiddenByInk(false)}
+          onTouchStart={(e) => {
+            navSwipeStartYRef.current = e.touches[0]?.clientY ?? null;
+          }}
+          onTouchMove={(e) => {
+            const startY = navSwipeStartYRef.current;
+            const curY = e.touches[0]?.clientY;
+            if (startY !== null && typeof curY === 'number' && startY - curY > 18) {
+              navSwipeStartYRef.current = null;
+              setNavBarHiddenByInk(false);
+            }
+          }}
+          onTouchEnd={() => {
+            navSwipeStartYRef.current = null;
+          }}
+          className="fixed bottom-1.5 left-1/2 -translate-x-1/2 z-30 px-4 py-1.5 rounded-full bg-dark-surface-container/75 backdrop-blur-xl border border-white/15 text-[11px] font-label text-dark-on-surface-variant hover:text-dark-primary shadow-lg flex items-center gap-1.5"
+        >
+          <span className="w-8 h-1 rounded-full bg-white/40 inline-block" aria-hidden="true" />
+          <span>Show tools</span>
+        </button>
+      )}
+      {useThumbDock && mode !== 'reading' && !(navBarHiddenByInk && appSettings?.hideNavigationBarWhileHandwriting) && (
         <div
           role="toolbar"
           aria-label={mode === 'stylus' ? 'Stylus thumb dock' : 'Typing thumb dock'}
-          className="fixed bottom-[max(env(safe-area-inset-bottom,0px),10px)] left-1/2 -translate-x-1/2 z-30 w-[min(96vw,520px)] flex flex-col items-stretch gap-2 pointer-events-none"
+          className="fixed bottom-[max(env(safe-area-inset-bottom,0px),10px)] left-1/2 -translate-x-1/2 z-30 w-[min(96vw,520px)] flex flex-col items-stretch gap-2 pointer-events-none transition-all duration-200"
         >
           {/* UPPER ROW: High-density scrollable quick-property strip */}
           {mode === 'stylus' ? (
             <div className="pointer-events-auto flex items-center justify-between gap-1 h-11 px-2.5 rounded-full bg-dark-surface-container/88 backdrop-blur-3xl backdrop-saturate-150 border border-white/12 shadow-[0_14px_34px_-10px_rgba(0,0,0,0.68),inset_0_1px_0_rgba(255,255,255,0.12)] overflow-x-auto no-scrollbar">
               {/* Swatches + Color Wheel */}
+              {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'swatches') && (
+              <>
               <div className="flex items-center gap-1.5 shrink-0 pl-0.5">
                 {toolbarSwatches.map((hex, slotIdx) => {
                   const activeHex =
@@ -3996,9 +4197,12 @@ export function NoteEditor({
               </div>
 
               <span className="w-px h-4 bg-white/12 shrink-0" aria-hidden="true" />
+              </>
+              )}
 
               {/* Lock Zoom/Scroll + Compact Zoom (Undo/Redo now fixed in top header for both modes) */}
-              <div className="flex items-center gap-0.5 shrink-0">
+              <div className="flex items-center gap-0.5 shrink-0 ml-auto">
+                {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'canvasLock') && (
                 <button
                   type="button"
                   aria-label={canvasLocked ? 'Unlock zoom & scroll' : 'Lock zoom & scroll'}
@@ -4016,6 +4220,7 @@ export function NoteEditor({
                 >
                   {canvasLocked ? <Lock className="w-3.5 h-3.5" aria-hidden="true" /> : <Unlock className="w-3.5 h-3.5" aria-hidden="true" />}
                 </button>
+                )}
                 <button
                   type="button"
                   aria-label="Zoom out"
@@ -4160,7 +4365,9 @@ export function NoteEditor({
             {mode === 'stylus' ? (
               <>
                 <div className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+                  {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'pen') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'pen') }}
                     type="button"
                     aria-label="Pen tool"
                     onClick={() => {
@@ -4173,7 +4380,10 @@ export function NoteEditor({
                   >
                     <PenStyleIcon penType={penType} className="w-5 h-5" />
                   </button>
+                  )}
+                  {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'highlighter') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'highlighter') }}
                     type="button"
                     aria-label="Highlighter tool"
                     onClick={() => {
@@ -4186,7 +4396,10 @@ export function NoteEditor({
                   >
                     <HighlighterToolIcon className="w-5 h-5" />
                   </button>
+                  )}
+                  {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'eraser') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'eraser') }}
                     type="button"
                     aria-label="Eraser tool"
                     onClick={() => {
@@ -4199,7 +4412,10 @@ export function NoteEditor({
                   >
                     <EraserToolIcon className="w-5 h-5" />
                   </button>
+                  )}
+                  {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'lasso') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'lasso') }}
                     type="button"
                     aria-label="Lasso select"
                     onClick={() => setDrawingTool('lasso')}
@@ -4209,7 +4425,10 @@ export function NoteEditor({
                   >
                     <LassoSelectIcon className="w-5 h-5" />
                   </button>
+                  )}
+                  {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'laser') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'laser') }}
                     type="button"
                     aria-label="Laser pointer"
                     onClick={() => {
@@ -4222,7 +4441,10 @@ export function NoteEditor({
                   >
                     <LaserPointerIcon className="w-5 h-5" />
                   </button>
+                  )}
+                  {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'tape') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'tape') }}
                     type="button"
                     aria-label="Tape tool"
                     onClick={() => {
@@ -4235,7 +4457,10 @@ export function NoteEditor({
                   >
                     <MaskingTapeIcon className="w-5 h-5" />
                   </button>
+                  )}
+                  {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'shapes') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'shapes') }}
                     type="button"
                     aria-label="Shapes"
                     onClick={() => setOpenMenu((m) => (m === 'shapes' ? null : 'shapes'))}
@@ -4245,7 +4470,10 @@ export function NoteEditor({
                   >
                     <Shapes className="w-5 h-5" aria-hidden="true" />
                   </button>
+                  )}
+                  {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'equation') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'equation') }}
                     type="button"
                     aria-label="Insert LaTeX equation"
                     onClick={() => openEquationCreator()}
@@ -4253,7 +4481,10 @@ export function NoteEditor({
                   >
                     <Sigma className="w-5 h-5" aria-hidden="true" />
                   </button>
+                  )}
+                  {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'attach') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'attach') }}
                     type="button"
                     aria-label="Attach"
                     onClick={() => setOpenMenu((m) => (m === 'attach' ? null : 'attach'))}
@@ -4261,7 +4492,10 @@ export function NoteEditor({
                   >
                     <Paperclip className="w-5 h-5" aria-hidden="true" />
                   </button>
+                  )}
+                  {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'voice') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.stylusToolbarItems, 'voice') }}
                     type="button"
                     aria-label="Record audio"
                     onClick={() => void toggleRecording()}
@@ -4271,8 +4505,10 @@ export function NoteEditor({
                   >
                     <Mic className="w-5 h-5" aria-hidden="true" />
                   </button>
+                  )}
                 </div>
                 <div className="shrink-0 flex items-center gap-0.5 pl-1 border-l border-white/12">
+                  {isToolbarItemVisible(appSettings?.stylusToolbarItems, 'pageSorter') && (
                   <button
                     type="button"
                     aria-label="Page sorter"
@@ -4281,6 +4517,7 @@ export function NoteEditor({
                   >
                     <FileStack className="w-4.5 h-4.5" aria-hidden="true" />
                   </button>
+                  )}
                   <button
                     type="button"
                     aria-label="More options"
@@ -4294,7 +4531,9 @@ export function NoteEditor({
             ) : (
               <>
                 <div className="flex-1 min-w-0 flex items-center gap-0.5 overflow-x-auto no-scrollbar">
+                  {isToolbarItemVisible(appSettings?.typingToolbarItems, 'textStyle') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'textStyle') }}
                     type="button"
                     aria-label="Toggle text formatting row"
                     aria-pressed={showTypingStyleRow}
@@ -4306,7 +4545,11 @@ export function NoteEditor({
                   >
                     Aa
                   </button>
+                  )}
+                  {isToolbarItemVisible(appSettings?.typingToolbarItems, 'listsAndAlign') && (
+                  <>
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'listsAndAlign') }}
                     type="button"
                     aria-label="Insert checklist item"
                     onMouseDown={(e) => e.preventDefault()}
@@ -4316,6 +4559,7 @@ export function NoteEditor({
                     <CheckSquare className="w-5 h-5" aria-hidden="true" />
                   </button>
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'listsAndAlign') }}
                     type="button"
                     aria-label="Bullet list"
                     onMouseDown={(e) => e.preventDefault()}
@@ -4325,6 +4569,7 @@ export function NoteEditor({
                     <List className="w-5 h-5" aria-hidden="true" />
                   </button>
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'listsAndAlign') }}
                     type="button"
                     aria-label="Numbered list"
                     onMouseDown={(e) => e.preventDefault()}
@@ -4333,7 +4578,11 @@ export function NoteEditor({
                   >
                     <ListOrdered className="w-5 h-5" aria-hidden="true" />
                   </button>
+                  </>
+                  )}
+                  {isToolbarItemVisible(appSettings?.typingToolbarItems, 'attach') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'attach') }}
                     type="button"
                     aria-label="Attach"
                     onClick={() => setOpenMenu((m) => (m === 'attach' ? null : 'attach'))}
@@ -4341,7 +4590,10 @@ export function NoteEditor({
                   >
                     <Paperclip className="w-5 h-5" aria-hidden="true" />
                   </button>
+                  )}
+                  {isToolbarItemVisible(appSettings?.typingToolbarItems, 'voice') && (
                   <button
+                    style={{ order: getToolbarItemOrderIndex(appSettings?.typingToolbarItems, 'voice') }}
                     type="button"
                     aria-label="Record audio"
                     onClick={() => void toggleRecording()}
@@ -4351,8 +4603,10 @@ export function NoteEditor({
                   >
                     <Mic className="w-5 h-5" aria-hidden="true" />
                   </button>
+                  )}
                 </div>
                 <div className="shrink-0 flex items-center gap-0.5 pl-1 border-l border-white/12">
+                  {isToolbarItemVisible(appSettings?.typingToolbarItems, 'pageSorter') && (
                   <button
                     type="button"
                     aria-label="Page sorter"
@@ -4361,6 +4615,7 @@ export function NoteEditor({
                   >
                     <FileStack className="w-[18px] h-[18px]" aria-hidden="true" />
                   </button>
+                  )}
                   <button
                     type="button"
                     aria-label="More options"
@@ -4613,6 +4868,7 @@ export function NoteEditor({
           onOpenNoteStyle={() => setNoteStyleOpen(true)}
           onOpenPageSettings={() => setPageSettingsOpen(true)}
           onOpenStylusSettings={() => onOpenStylusSettings('settings')}
+          onOpenAdvancedSettings={onOpenAdvancedSettings}
           onMoveToFolder={(fid) =>
             onUpdateNote(note.id, (prev) => ({ ...prev, folderId: fid }), { immediate: true })
           }

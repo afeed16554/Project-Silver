@@ -1,4 +1,5 @@
 import type {
+  AppAdvancedSettings,
   CoverPaletteId,
   FolderItem,
   NoteItem,
@@ -24,6 +25,100 @@ export const DEFAULT_STYLUS_SETTINGS: StylusSettings = {
   eraserButtonShortcut: 'eraser',
   eraserBehavior: 'stroke',
 };
+
+export const DEFAULT_APP_ADVANCED_SETTINGS: AppAdvancedSettings = {
+  quickTools: true,
+  stylusToolbarItems: [
+    { id: 'undoRedo', label: 'Undo & Redo', enabled: true },
+    { id: 'swatches', label: 'Ink Color Swatches', enabled: true },
+    { id: 'pen', label: 'Pen & Pencil', enabled: true },
+    { id: 'highlighter', label: 'Highlighter', enabled: true },
+    { id: 'laser', label: 'Laser Pointer', enabled: true },
+    { id: 'tape', label: 'Masking Tape', enabled: true },
+    { id: 'eraser', label: 'Eraser', enabled: true },
+    { id: 'width', label: 'Stroke Width', enabled: true },
+    { id: 'lasso', label: 'Lasso Selection', enabled: true },
+    { id: 'shapes', label: 'Shapes', enabled: true },
+    { id: 'equation', label: 'LaTeX Equation', enabled: true },
+    { id: 'attach', label: 'Attach Files & Camera', enabled: true },
+    { id: 'link', label: 'Hyperlink', enabled: true },
+    { id: 'inkLayer', label: 'Ink Layer Visibility', enabled: true },
+    { id: 'pageSorter', label: 'Page Sorter', enabled: true },
+    { id: 'voice', label: 'Voice Memo & Sync', enabled: true },
+    { id: 'canvasLock', label: 'Canvas Zoom & Scroll Lock', enabled: true },
+    { id: 'share', label: 'Share Document', enabled: true },
+  ],
+  typingToolbarItems: [
+    { id: 'undoRedo', label: 'Undo & Redo', enabled: true },
+    { id: 'textStyle', label: 'Bold, Italic, Underline & Color', enabled: true },
+    { id: 'listsAndAlign', label: 'Checklists, Lists & Alignment', enabled: true },
+    { id: 'typography', label: 'Headings, Font & Size', enabled: true },
+    { id: 'superscript', label: 'Superscript', enabled: true },
+    { id: 'equation', label: 'LaTeX Equation', enabled: true },
+    { id: 'table', label: 'Insert Table', enabled: true },
+    { id: 'attach', label: 'Attach Files & Camera', enabled: true },
+    { id: 'link', label: 'Insert Link', enabled: true },
+    { id: 'voice', label: 'Voice Recording', enabled: true },
+    { id: 'inkLayer', label: 'Ink Layer Visibility', enabled: true },
+    { id: 'pageSorter', label: 'Page Sorter', enabled: true },
+    { id: 'share', label: 'Share Document', enabled: true },
+  ],
+  hideScrollBarWhileEditing: false,
+  blockBackButtonWhileEditing: false,
+  hideNavigationBarWhileHandwriting: true,
+  showLinksInNotes: true,
+  showWebPreviews: true,
+  showActionShortcutsNextToHandwriting: true,
+  handwritingRecognition: true,
+  handwritingLanguage: 'en-US',
+  matchStyleWhenPasting: false,
+};
+
+export function mergeAppAdvancedSettings(
+  stored?: Partial<AppAdvancedSettings> | null,
+): AppAdvancedSettings {
+  if (!stored) {
+    return {
+      ...DEFAULT_APP_ADVANCED_SETTINGS,
+      stylusToolbarItems: DEFAULT_APP_ADVANCED_SETTINGS.stylusToolbarItems.map((x) => ({ ...x })),
+      typingToolbarItems: DEFAULT_APP_ADVANCED_SETTINGS.typingToolbarItems.map((x) => ({ ...x })),
+    };
+  }
+  const mergeList = (
+    defaults: { id: string; label: string; enabled: boolean }[],
+    custom?: { id: string; label: string; enabled: boolean }[],
+  ) => {
+    if (!Array.isArray(custom) || custom.length === 0) return defaults.map((x) => ({ ...x }));
+    const seen = new Set<string>();
+    const byId = new Map(defaults.map((d) => [d.id, d]));
+    const result: { id: string; label: string; enabled: boolean }[] = [];
+    for (const item of custom) {
+      const def = byId.get(item.id);
+      if (def && !seen.has(item.id)) {
+        seen.add(item.id);
+        result.push({ id: def.id, label: def.label, enabled: Boolean(item.enabled) });
+      }
+    }
+    for (const def of defaults) {
+      if (!seen.has(def.id)) {
+        result.push({ ...def });
+      }
+    }
+    return result;
+  };
+  return {
+    ...DEFAULT_APP_ADVANCED_SETTINGS,
+    ...stored,
+    stylusToolbarItems: mergeList(
+      DEFAULT_APP_ADVANCED_SETTINGS.stylusToolbarItems,
+      stored.stylusToolbarItems,
+    ),
+    typingToolbarItems: mergeList(
+      DEFAULT_APP_ADVANCED_SETTINGS.typingToolbarItems,
+      stored.typingToolbarItems,
+    ),
+  };
+}
 
 export const SWATCH_COLORS: string[] = [
   '#FFFFFF', '#FFE6E6', '#FFF0CC', '#FFFA99', '#E6FFD9', '#D9FFF5', '#D9EEFF', '#E6DCFF', '#FAD9FF', '#FFD9EC',

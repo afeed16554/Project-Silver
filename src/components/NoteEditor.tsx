@@ -48,11 +48,49 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  FileText,
+  ListTree,
+  Palette,
+  PlusSquare,
+  ScrollText,
+  Type as TypeIcon,
+} from 'lucide-react';
+import {
   deleteAttachmentFromDB,
   getAllAttachmentsForNote,
   getAttachmentFromDB,
+  getMetaFromDB,
   saveAttachmentToDB,
+  saveMetaToDB,
 } from '../db/database';
+import {
+  extractOutlineFromPages,
+  resolveEditorKeyboardShortcut,
+  type HeadingOutlineItem,
+} from '../utils/markdownShortcuts';
+import {
+  getPagelessWidthPreset,
+  inspectInkForPagelessSwitch,
+  resolveNotePageMode,
+} from '../utils/canvasLayout';
+import {
+  createStyleTemplatePreset,
+  getResolvedStyleConfig,
+  mergeStyleConfig,
+  stripUndefinedDeep,
+} from '../utils/stylePresets';
+import { cloneBlockWithFreshIds, createDefaultBlock } from '../utils/blockSerializers';
+import { makeBlockId } from '../utils/smartTableUtils';
+import { OutlineSidebar } from './editor/OutlineSidebar';
+import { SemanticStylePopover } from './editor/SemanticStylePopover';
+import { ThemePalettePopover } from './editor/ThemePalettePopover';
+import { MobileFormatStrip } from './editor/MobileFormatStrip';
+import {
+  copyFormatToClipboard,
+  hasCopiedFormat,
+  readFormatFromClipboard,
+} from './editor/CopyFormatManager';
+import { BlockPickerSheet } from './blocks/BlockPickerSheet';
 import {
   formatDurationMs,
   resolveAudioBlobMimeType,
@@ -118,9 +156,14 @@ import type {
   PageTemplate,
   PenType,
   ScrollDirection,
+  NoteStyleConfig,
+  NoteStyleConfigPatch,
+  NoteTemplatePreset,
+  SavedBlockTemplate,
   ShapeKind,
   StickyNoteItem,
   Stroke,
+  StructuredBlock,
   StylusSettings,
   TapeConfig,
   TextBoxItem,
@@ -180,6 +223,9 @@ interface NoteEditorProps {
   onBack: () => void;
   onOpenStylusSettings: (tab?: 'settings' | 'diagnostics') => void;
   onOpenAdvancedSettings?: () => void;
+  onUpdateNoteStyleConfig?: (noteId: string, patch: NoteStyleConfigPatch) => void;
+  onApplyStyleToFolder?: (folderId: string, styleConfig: NoteStyleConfig) => void;
+  onSaveStyleTemplate?: (template: NoteTemplatePreset) => void;
   onToast: (msg: string) => void;
 }
 
@@ -365,6 +411,9 @@ export function NoteEditor({
   onBack,
   onOpenStylusSettings,
   onOpenAdvancedSettings,
+  onUpdateNoteStyleConfig,
+  onApplyStyleToFolder,
+  onSaveStyleTemplate,
   onToast,
 }: NoteEditorProps) {
   const initialPrefs = useMemo(() => resolveEditorPrefs(note), [note.id]);
@@ -374,6 +423,155 @@ export function NoteEditor({
   );
   const [navBarHiddenByInk, setNavBarHiddenByInk] = useState(false);
   const navSwipeStartYRef = useRef<number | null>(null);
+
+  // Structured notes UI state (Outline TOC, semantic style, theme/copy-format, block picker)
+  const [outlineOpen, setOutlineOpen] = useState(false);
+  const [stylePopoverOpen, setStylePopoverOpen] = useState(false);
+  const [themePopoverOpen, setThemePopoverOpen] = useState(false);
+  const [blockPickerOpen, setBlockPickerOpen] = useState(false);
+  const [activeHeadingId, setActiveHeadingId] = useState<string | null>(null);
+  const [savedBlockTemplates, setSavedBlockTemplates] = useState<SavedBlockTemplate[]>([]);
+  const [canPasteFormat, setCanPasteFormat] = useState<boolean>(() => hasCopiedFormat());
+  const [inkPagelessNoticeDismissed, setInkPagelessNoticeDismissed] = useState(false);
+
+  const resolvedStyleConfig = useMemo(
+    () => getResolvedStyleConfig(note),
+    [note.styleConfig, note.pageBackground, note.adjustDarkMode],
+  );
+  const isPageless = resolveNotePageMode(note.styleConfig) === 'pageless';
+  const pagelessWidthPreset = getPagelessWidthPreset(resolvedStyleConfig.pagelessWidth);
+  const inkPagelessInfo = useMemo(
+    () => inspectInkForPagelessSwitch(note),
+    [note.pages],
+  );
+  const outlineHeadings = useMemo(
+    () => extractOutlineFromPages(note.pages),
+    [note.pages],
+  );
+  const allNoteBlocks = useMemo(
+    () => note.pages.flatMap((p) => p.blocks ?? []),
+    [note.pages],
+  );
+
+  // Load personal saved reusable block templates from IndexedDB meta store
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const stored = await getMetaFromDB<SavedBlockTemplate[]>('savedBlockTemplates');
+        if (active && Array.isArray(stored)) {
+          setSavedBlockTemplates(stored);
+        }
+      } catch {
+        // ignore read error
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const handleStylePatch = useCallback(
+    (patch: NoteStyleConfigPatch) => {
+      if (onUpdateNoteStyleConfig) {
+        onUpdateNoteStyleConfig(note.id, patch);
+        return;
+      }
+      onUpdateNote(
+        note.id,
+        (prev) => ({
+          ...prev,
+          styleConfig: stripUndefinedDeep(
+            mergeStyleConfig(getResolvedStyleConfig(prev), patch),
+          ),
+        }),
+        { immediate: true },
+      );
+    },
+    [note.id, onUpdateNote, onUpdateNoteStyleConfig],
+  );
+
+  const handleInsertStructuredBlock = useCallback(
+    (block: StructuredBlock) => {
+      const targetIdx = Math.min(Math.max(0, activePageIdxRef.current), note.pages.length - 1);
+      onUpdateNote(
+        note.id,
+        (prev) => ({
+          ...prev,
+          pages: prev.pages.map((p, i) =>
+            i === targetIdx
+              ? { ...p, blocks: [...(p.blocks ?? []), block] }
+              : p,
+          ),
+        }),
+        { immediate: true },
+      );
+      onToast(`Inserted ${block.type.replace('_', ' ')} block`);
+    },
+    [note.id, note.pages.length, onToast, onUpdateNote],
+  );
+
+  const handleSaveBlockTemplate = useCallback(
+    (block: StructuredBlock) => {
+      const label =
+        block.type === 'smart_table'
+          ? block.data.title || 'Saved Smart Table'
+          : block.type === 'callout'
+            ? block.title || 'Saved Callout'
+            : block.type === 'checklist'
+              ? block.title || 'Saved Checklist'
+              : block.type === 'decision_log'
+                ? block.title || 'Saved Decision Log'
+                : block.type === 'diagram_embed'
+                  ? block.title || 'Saved Diagram'
+                  : `Saved ${block.type.replace('_', ' ')}`;
+      const entry: SavedBlockTemplate = {
+        id: makeBlockId('btpl'),
+        name: label,
+        block: cloneBlockWithFreshIds(block),
+        createdAt: Date.now(),
+      };
+      setSavedBlockTemplates((prev) => {
+        const next = [entry, ...prev].slice(0, 30);
+        void saveMetaToDB('savedBlockTemplates', next);
+        return next;
+      });
+      onToast(`Saved reusable block "${label}"`);
+    },
+    [onToast],
+  );
+
+  const handleDeleteSavedBlockTemplate = useCallback((id: string) => {
+    setSavedBlockTemplates((prev) => {
+      const next = prev.filter((item) => item.id !== id);
+      void saveMetaToDB('savedBlockTemplates', next);
+      return next;
+    });
+  }, []);
+
+  const handleJumpToHeading = useCallback((item: HeadingOutlineItem) => {
+    setActiveHeadingId(item.id);
+    const pageEl = scrollViewportRef.current?.querySelector(
+      `[data-page-index="${item.pageIndex}"]`,
+    ) as HTMLElement | null;
+    if (!pageEl) return;
+    const headings = pageEl.querySelectorAll('h1, h2, h3');
+    const target = headings[item.headingIndex] as HTMLElement | undefined;
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    } else {
+      pageEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, []);
+
+  const handleTogglePageMode = useCallback(() => {
+    const nextMode = isPageless ? 'paged' : 'pageless';
+    if (nextMode === 'pageless' && inkPagelessInfo.shouldWarn) {
+      setInkPagelessNoticeDismissed(false);
+    }
+    handleStylePatch({ pageMode: nextMode });
+    onToast(nextMode === 'pageless' ? 'Switched to pageless flow' : 'Switched to paged layout');
+  }, [handleStylePatch, inkPagelessInfo.shouldWarn, isPageless, onToast]);
 
   // Horizontal sliding toolbar scroll state
   const toolbarScrollRef = useRef<HTMLDivElement | null>(null);
@@ -1218,6 +1416,7 @@ export function NoteEditor({
       const inInput = target?.tagName === 'INPUT' || target?.tagName === 'TEXTAREA';
       const inContentEditable = target?.isContentEditable === true;
 
+      if (e.isComposing) return;
       if (e.metaKey || e.ctrlKey) {
         const key = e.key.toLowerCase();
         // 1. Save: Ctrl+S -> instant note save (prevent browser save-as dialog)
@@ -1239,7 +1438,24 @@ export function NoteEditor({
           handleEditorRedo();
           return;
         }
-        // 3. Zoom: Ctrl + / - / 0
+        // 3. Ctrl/Cmd + Shift + 1/2/3/0 semantic block shortcuts
+        if (e.shiftKey && !inInput) {
+          const mapped = resolveEditorKeyboardShortcut({
+            key: e.key,
+            code: e.code,
+            ctrlKey: e.ctrlKey,
+            metaKey: e.metaKey,
+            shiftKey: e.shiftKey,
+            altKey: e.altKey,
+            isComposing: e.isComposing,
+          });
+          if (mapped?.type === 'block') {
+            e.preventDefault();
+            execFormat('formatBlock', mapped.tag.toUpperCase());
+            return;
+          }
+        }
+        // 4. Zoom: Ctrl + / - / 0
         if (e.key === '=' || e.key === '+') {
           e.preventDefault();
           applyEditorZoom(stepEditorZoom(editorZoom, 'in'));
@@ -1250,12 +1466,12 @@ export function NoteEditor({
           applyEditorZoom(stepEditorZoom(editorZoom, 'out'));
           return;
         }
-        if (e.key === '0') {
+        if (e.key === '0' && !e.shiftKey) {
           e.preventDefault();
           applyEditorZoom(1);
           return;
         }
-        // 4. Text Formatting (Desktop & DeX mode)
+        // 5. Text Formatting (Desktop & DeX mode)
         if (!inInput) {
           if (key === 'b') {
             e.preventDefault();
@@ -1270,6 +1486,11 @@ export function NoteEditor({
           if (key === 'u') {
             e.preventDefault();
             execFormat('underline');
+            return;
+          }
+          if (key === 'k') {
+            e.preventDefault();
+            setOpenMenu('link');
             return;
           }
           if (key === '1') {
@@ -2657,6 +2878,90 @@ export function NoteEditor({
               <BookOpen className="w-4 h-4" aria-hidden="true" />
             </button>
           </div>
+
+          {/* Compact Structure, Style & Theme Pill (moves cleanly above Page 1 on portrait mobile) */}
+          {!useThumbDock && (
+            <div
+              role="group"
+              aria-label="Structure and style controls"
+              className={`flex items-center gap-0.5 px-1 rounded-full bg-dark-surface-container/86 backdrop-blur-2xl backdrop-saturate-150 border border-white/12 shadow-lg shrink-0 ${
+                isLandscapeMobile ? 'h-9' : 'h-11'
+              }`}
+            >
+              <button
+                type="button"
+                aria-label="Toggle outline table of contents"
+                aria-pressed={outlineOpen}
+                title="Outline (TOC)"
+                onClick={() => {
+                  setOutlineOpen((v) => !v);
+                  setStylePopoverOpen(false);
+                  setThemePopoverOpen(false);
+                }}
+                className={`rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                  isLandscapeMobile ? 'h-7 w-7' : 'h-8 w-8'
+                } ${outlineOpen ? 'bg-ink-blue/25 text-ink-blue' : 'text-dark-on-surface-variant hover:text-dark-primary'}`}
+              >
+                <ListTree className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Semantic heading and text styles"
+                aria-pressed={stylePopoverOpen}
+                title="Semantic Styles (H1–H3)"
+                onClick={() => {
+                  setStylePopoverOpen((v) => !v);
+                  setThemePopoverOpen(false);
+                }}
+                className={`rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                  isLandscapeMobile ? 'h-7 w-7' : 'h-8 w-8'
+                } ${stylePopoverOpen ? 'bg-ink-blue/25 text-ink-blue' : 'text-dark-on-surface-variant hover:text-dark-primary'}`}
+              >
+                <TypeIcon className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label="Theme palette and copy format"
+                aria-pressed={themePopoverOpen}
+                title="Theme & Copy Format"
+                onClick={() => {
+                  setCanPasteFormat(hasCopiedFormat());
+                  setThemePopoverOpen((v) => !v);
+                  setStylePopoverOpen(false);
+                }}
+                className={`rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                  isLandscapeMobile ? 'h-7 w-7' : 'h-8 w-8'
+                } ${themePopoverOpen ? 'bg-ink-blue/25 text-ink-blue' : 'text-dark-on-surface-variant hover:text-dark-primary'}`}
+              >
+                <Palette className="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                aria-label={isPageless ? 'Switch to paged layout' : 'Switch to pageless infinite scroll'}
+                aria-pressed={isPageless}
+                title={isPageless ? 'Pageless mode (tap for paged)' : 'Paged mode (tap for pageless)'}
+                onClick={handleTogglePageMode}
+                className={`h-8 w-8 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                  isPageless ? 'bg-ink-blue/25 text-ink-blue' : 'text-dark-on-surface-variant hover:text-dark-primary'
+                }`}
+              >
+                {isPageless ? (
+                  <ScrollText className="w-4 h-4" aria-hidden="true" />
+                ) : (
+                  <FileText className="w-4 h-4" aria-hidden="true" />
+                )}
+              </button>
+              <button
+                type="button"
+                aria-label="Insert structured block"
+                title="Insert Block (/)"
+                onClick={() => setBlockPickerOpen(true)}
+                className="h-8 w-8 rounded-full flex items-center justify-center shrink-0 text-ink-blue hover:bg-ink-blue/15 transition-colors"
+              >
+                <PlusSquare className="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
+          )}
         </div>
 
         {/* ACTIVE TOOLS PILL (Desktop, Tablet & Landscape Mobile; moves to dual-row bottom thumb dock on portrait mobile) */}
@@ -3854,18 +4159,21 @@ export function NoteEditor({
           <div
             ref={zoomContentRef}
             className={
-              isHorizontalPages
+              isHorizontalPages && !isPageless
                 ? 'flex flex-nowrap gap-5 items-stretch max-w-none w-max'
-                : note.scrollDirection === 'two-page'
+                : note.scrollDirection === 'two-page' && !isPageless
                   ? 'w-full max-w-6xl grid grid-cols-1 lg:grid-cols-2 gap-5 items-stretch'
-                  : (note.pageOrientation ?? 'vertical') === 'horizontal'
+                  : (note.pageOrientation ?? 'vertical') === 'horizontal' && !isPageless
                     ? 'w-full max-w-6xl flex flex-col gap-4'
-                    : 'w-full max-w-4xl flex flex-col gap-4'
+                    : isPageless
+                      ? 'w-full flex flex-col gap-3'
+                      : 'w-full max-w-4xl flex flex-col gap-4'
             }
-            style={
-              Math.abs(editorZoom - 1) > 0.01
+            style={{
+              ...(isPageless ? { maxWidth: pagelessWidthPreset.cssMaxWidth } : {}),
+              ...(Math.abs(editorZoom - 1) > 0.01
                 ? {
-                    width: isHorizontalPages
+                    width: isHorizontalPages && !isPageless
                       ? 'max-content'
                       : effectiveZoomBaseWidth > 0
                         ? `${effectiveZoomBaseWidth}px`
@@ -3873,9 +4181,23 @@ export function NoteEditor({
                     transform: `scale(${editorZoom})`,
                     transformOrigin: 'top left',
                   }
-                : undefined
-            }
+                : {}),
+            }}
           >
+            {isPageless && inkPagelessInfo.shouldWarn && !inkPagelessNoticeDismissed && (
+              <div className="rounded-xl px-3.5 py-2 bg-amber-500/12 border border-amber-400/35 text-amber-200 text-xs flex items-center justify-between gap-2">
+                <span>
+                  Pageless view preserves all {inkPagelessInfo.totalStrokes} ink stroke(s) across {inkPagelessInfo.pagesWithInk} pages inside their original page anchors.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setInkPagelessNoticeDismissed(true)}
+                  className="shrink-0 font-semibold underline hover:opacity-80"
+                >
+                  Got it
+                </button>
+              </div>
+            )}
             {/* Separated Editable Note Title right ABOVE Page 1 (never inside top toolbar UI) */}
             {!isHorizontalPages && (
               <div
@@ -3907,6 +4229,89 @@ export function NoteEditor({
                       ? 'Save error'
                       : `${note.pages.length} ${note.pages.length === 1 ? 'page' : 'pages'}`}
                 </span>
+              </div>
+            )}
+            {/* Portrait Mobile Structure & Style Bar (cleanly below title so top header never clips) */}
+            {useThumbDock && !isHorizontalPages && (
+              <div
+                role="group"
+                aria-label="Structure and style controls"
+                className="w-full flex items-center justify-between gap-2 px-2 pb-0.5"
+              >
+                <div className="flex items-center gap-0.5 px-1 h-9 rounded-full bg-dark-surface-container/82 backdrop-blur-xl border border-white/10 shadow-sm">
+                  <button
+                    type="button"
+                    aria-label="Toggle outline table of contents"
+                    aria-pressed={outlineOpen}
+                    title="Outline (TOC)"
+                    onClick={() => {
+                      setOutlineOpen((v) => !v);
+                      setStylePopoverOpen(false);
+                      setThemePopoverOpen(false);
+                    }}
+                    className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                      outlineOpen ? 'bg-ink-blue/25 text-ink-blue' : 'text-dark-on-surface-variant hover:text-dark-primary'
+                    }`}
+                  >
+                    <ListTree className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Semantic heading and text styles"
+                    aria-pressed={stylePopoverOpen}
+                    title="Semantic Styles (H1–H3)"
+                    onClick={() => {
+                      setStylePopoverOpen((v) => !v);
+                      setThemePopoverOpen(false);
+                    }}
+                    className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                      stylePopoverOpen ? 'bg-ink-blue/25 text-ink-blue' : 'text-dark-on-surface-variant hover:text-dark-primary'
+                    }`}
+                  >
+                    <TypeIcon className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Theme palette and copy format"
+                    aria-pressed={themePopoverOpen}
+                    title="Theme & Copy Format"
+                    onClick={() => {
+                      setCanPasteFormat(hasCopiedFormat());
+                      setThemePopoverOpen((v) => !v);
+                      setStylePopoverOpen(false);
+                    }}
+                    className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                      themePopoverOpen ? 'bg-ink-blue/25 text-ink-blue' : 'text-dark-on-surface-variant hover:text-dark-primary'
+                    }`}
+                  >
+                    <Palette className="w-3.5 h-3.5" aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label={isPageless ? 'Switch to paged layout' : 'Switch to pageless infinite scroll'}
+                    aria-pressed={isPageless}
+                    title={isPageless ? 'Pageless mode' : 'Paged mode'}
+                    onClick={handleTogglePageMode}
+                    className={`h-7 w-7 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                      isPageless ? 'bg-ink-blue/25 text-ink-blue' : 'text-dark-on-surface-variant hover:text-dark-primary'
+                    }`}
+                  >
+                    {isPageless ? (
+                      <ScrollText className="w-3.5 h-3.5" aria-hidden="true" />
+                    ) : (
+                      <FileText className="w-3.5 h-3.5" aria-hidden="true" />
+                    )}
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Insert structured block"
+                  onClick={() => setBlockPickerOpen(true)}
+                  className="h-9 px-3 rounded-full bg-ink-blue/18 border border-ink-blue/30 text-ink-blue text-xs font-semibold flex items-center gap-1.5 shrink-0"
+                >
+                  <PlusSquare className="w-3.5 h-3.5" aria-hidden="true" />
+                  Block
+                </button>
               </div>
             )}
             {note.pages.map((page, idx) => (
@@ -4027,6 +4432,10 @@ export function NoteEditor({
                     }
                   }}
                   onConvertStrokesToText={handleConvertStrokesToText}
+                  allNoteBlocks={allNoteBlocks}
+                  onSaveBlockTemplate={handleSaveBlockTemplate}
+                  onSlashTrigger={() => setBlockPickerOpen(true)}
+                  isPageless={isPageless}
                 />
               </div>
             ))}
@@ -5265,6 +5674,96 @@ export function NoteEditor({
         onClose={() => setEquationModalState((s) => ({ ...s, open: false, equation: null }))}
         onSave={handleSaveEquation}
         onDelete={handleDeleteEquation}
+      />
+
+      {/* Live Outline Table of Contents */}
+      <OutlineSidebar
+        open={outlineOpen}
+        headings={outlineHeadings}
+        activeHeadingId={activeHeadingId}
+        onSelectHeading={handleJumpToHeading}
+        onClose={() => setOutlineOpen(false)}
+        isCompact={useThumbDock}
+      />
+
+      {/* Semantic H1-H3 & Body Typography Popover */}
+      <SemanticStylePopover
+        open={stylePopoverOpen}
+        styleConfig={resolvedStyleConfig}
+        onUpdateStyle={handleStylePatch}
+        onClose={() => setStylePopoverOpen(false)}
+      />
+
+      {/* Theme Palette, Pageless Width, WCAG Contrast & Copy Format Popover */}
+      <ThemePalettePopover
+        open={themePopoverOpen}
+        styleConfig={resolvedStyleConfig}
+        hasFolder={Boolean(note.folderId)}
+        onUpdateStyle={handleStylePatch}
+        onApplyToFolder={
+          note.folderId && onApplyStyleToFolder
+            ? (cfg) => {
+                onApplyStyleToFolder(note.folderId!, cfg);
+                onToast('Applied style to entire folder');
+              }
+            : undefined
+        }
+        onCopyFormat={() => {
+          copyFormatToClipboard(resolvedStyleConfig);
+          setCanPasteFormat(true);
+          onToast('Copied note format (no text copied)');
+        }}
+        onPasteFormat={() => {
+          const copied = readFormatFromClipboard();
+          if (copied) {
+            handleStylePatch(copied);
+            onToast('Applied copied format');
+          }
+        }}
+        canPasteFormat={canPasteFormat}
+        onSaveAsTemplate={(name, includeBlocks) => {
+          const starterBlocks = includeBlocks
+            ? note.pages.flatMap((p) => p.blocks ?? []).map((b) => cloneBlockWithFreshIds(b))
+            : undefined;
+          const preset = createStyleTemplatePreset({
+            name,
+            styleConfig: resolvedStyleConfig,
+            starterBlocks,
+          });
+          if (onSaveStyleTemplate) {
+            onSaveStyleTemplate(preset);
+            onToast(`Saved template "${preset.name}"`);
+          }
+        }}
+        onClose={() => setThemePopoverOpen(false)}
+      />
+
+      {/* Slash / + Block Picker Sheet */}
+      <BlockPickerSheet
+        open={blockPickerOpen}
+        savedBlockTemplates={savedBlockTemplates}
+        onInsertBlock={handleInsertStructuredBlock}
+        onDeleteSavedTemplate={handleDeleteSavedBlockTemplate}
+        onClose={() => setBlockPickerOpen(false)}
+      />
+
+      {/* Mobile Soft-Keyboard Formatting Strip */}
+      <MobileFormatStrip
+        visible={mode === 'typing' && !blockPickerOpen && !outlineOpen}
+        onFormat={(cmd) => execFormat(cmd)}
+        onCycleHeading={() => {
+          const tags = ['H1', 'H2', 'H3', 'P'];
+          const next = (headingIdx + 1) % tags.length;
+          setHeadingIdx(next);
+          execFormat('formatBlock', tags[next]);
+        }}
+        onInsertBlock={(type) => handleInsertStructuredBlock(createDefaultBlock(type))}
+        onOpenBlockPicker={() => setBlockPickerOpen(true)}
+        onToggleOutline={() => setOutlineOpen((v) => !v)}
+        onUndo={handleEditorUndo}
+        onRedo={handleEditorRedo}
+        canUndo={true}
+        canRedo={true}
       />
     </div>
   );

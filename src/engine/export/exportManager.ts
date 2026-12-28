@@ -6,6 +6,11 @@ import { PAGE_BACKGROUND_STYLES } from '../../data/seed';
 import { getAllAttachmentsForNote } from '../../db/database';
 import { renderSingleStroke } from '../stylus/StrokeRenderer';
 import { getPageLayoutMetrics } from '../../utils/pageGeometry';
+import {
+  blockToPrintableHtml,
+  serializeBlocksToMarkdown,
+} from '../../utils/blockSerializers';
+import { getResolvedStyleConfig, styleConfigToCssVars } from '../../utils/stylePresets';
 import type { NoteItem, NotePage, PageBackgroundId, PageTemplate, StoredAttachmentRecord } from '../../types';
 
 export type PdfDeliveryOutcome = 'shared' | 'downloaded' | 'saved-documents' | 'canceled';
@@ -109,6 +114,9 @@ export function exportNoteAsMarkdown(note: NoteItem): void {
   note.pages.forEach((p, idx) => {
     sections.push(`---`, `## Page ${idx + 1}: ${p.label}`, '');
     sections.push(htmlToMarkdown(p.html));
+    if (p.blocks && p.blocks.length > 0) {
+      sections.push('', serializeBlocksToMarkdown(p.blocks));
+    }
     if (p.stickyNotes.length > 0) {
       sections.push('', '### Sticky Notes');
       p.stickyNotes.forEach((s) => sections.push(`- ${s.text}`));
@@ -384,6 +392,32 @@ export async function renderPageToCanvas(
     }
   }
 
+  // Render structured content blocks cleanly into PNG/PDF canvas exports
+  if (page.blocks && page.blocks.length > 0) {
+    const mdLines = serializeBlocksToMarkdown(page.blocks).split(/\r?\n/);
+    y += 10;
+    for (const rawLine of mdLines) {
+      const line = rawLine.trim();
+      if (!line) {
+        y += 8;
+        continue;
+      }
+      if (y > height - 48) break;
+      const isHeading = line.startsWith('#### ');
+      const cleanLine = line
+        .replace(/^####\s+/, '')
+        .replace(/^>\s?/, '')
+        .replace(/\*\*/g, '');
+      ctx.font = isHeading ? '700 18px Mulish, sans-serif' : '400 14px Geist, sans-serif';
+      ctx.fillStyle = bgMeta.textHex;
+      for (const ln of wrapText(ctx, cleanLine, maxW)) {
+        if (y > height - 40) break;
+        ctx.fillText(ln, padX, y);
+        y += isHeading ? 24 : 20;
+      }
+    }
+  }
+
   // Render image attachments
   for (const ref of page.attachments) {
     if (ref.kind !== 'image' && ref.kind !== 'scan') continue;
@@ -581,4 +615,54 @@ export async function exportNotesAsPdf(notes: NoteItem[]): Promise<PdfDeliveryOu
 export async function shareNotesAsPdf(notes: NoteItem[]): Promise<PdfDeliveryOutcome> {
   const { pdf, filename, title } = await buildNotesPdf(notes);
   return deliverPdfFile(pdf, title, filename, 'share');
+}
+
+/**
+ * Generates a standalone printable HTML string honoring semantic theme variables,
+ * repeating table headers (`thead`), and `break-inside: avoid` for clean
+ * paged printing/export even when a note is viewed in pageless mode.
+ */
+export function buildPrintableNoteHtml(note: NoteItem): string {
+  const styleCfg = getResolvedStyleConfig(note);
+  const vars = Object.entries(styleConfigToCssVars(styleCfg))
+    .map(([k, v]) => `${k}:${v}`)
+    .join(';');
+  const pagesHtml = note.pages
+    .map(
+      (page, idx) => `<section class="sn-page" style="break-after:${idx < note.pages.length - 1 ? 'page' : 'auto'};padding:24px;">
+        <div>${page.html || ''}</div>
+        ${(page.blocks ?? []).map(blockToPrintableHtml).join('\n')}
+      </section>`,
+    )
+    .join('\n');
+
+  const safeTitle = note.title
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>${safeTitle}</title>
+<style>
+  :root { ${vars}; }
+  body { margin: 0; font-family: var(--note-body-font); background: var(--note-page-bg); color: var(--note-text); }
+  h1 { color: var(--note-heading-color); font-size: var(--note-h1-size); }
+  h2 { color: var(--note-heading-color); font-size: var(--note-h2-size); }
+  h3 { color: var(--note-heading-color); font-size: var(--note-h3-size); }
+  thead { display: table-header-group; }
+  tr, .sn-block { break-inside: avoid; page-break-inside: avoid; }
+  @media print {
+    body { background: #fff; color: #111; }
+    .sn-page { padding: 12mm !important; }
+  }
+</style>
+</head>
+<body>
+  <header style="padding:24px 24px 0;"><h1 style="margin:0;">${safeTitle}</h1></header>
+  ${pagesHtml}
+</body>
+</html>`;
 }

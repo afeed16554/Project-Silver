@@ -10,6 +10,9 @@ import {
   registerAndroidBackButton,
   syncNativeSystemBars,
 } from './native/androidBridge';
+import { cloneStyleConfig, stripUndefinedDeep } from './utils/stylePresets';
+import { cloneBlockWithFreshIds } from './utils/blockSerializers';
+import type { NoteTemplatePreset } from './types';
 
 export default function App() {
   const {
@@ -20,6 +23,7 @@ export default function App() {
     stylusSettings,
     appSettings,
     lockPolicy,
+    savedStyleTemplates,
     loading,
     error,
     saveStatus,
@@ -34,6 +38,8 @@ export default function App() {
     updateStylusSettings,
     updateAppSettings,
     updateLockPolicy,
+    saveStyleTemplate,
+    updateNoteStyleConfig,
     resetWorkspace,
     flushPendingSaves,
   } = useWorkspaceStore();
@@ -76,6 +82,43 @@ export default function App() {
       showToast(`Created "${created.title}"`);
     },
     [createNote, showToast],
+  );
+
+  const handleCreateNoteFromTemplate = useCallback(
+    (template: NoteTemplatePreset) => {
+      const created = createNote({ type: 'document', defaultEditorMode: 'typing' });
+      updateNote(
+        created.id,
+        (prev) => ({
+          ...prev,
+          title: template.name,
+          styleConfig: stripUndefinedDeep(cloneStyleConfig(template.styleConfig)),
+          pages: prev.pages.map((p, idx) =>
+            idx === 0 && template.starterBlocks?.length
+              ? { ...p, blocks: template.starterBlocks.map((b) => cloneBlockWithFreshIds(b)) }
+              : p,
+          ),
+        }),
+        { immediate: true },
+      );
+      setActiveNoteId(created.id);
+      showToast(`New note from "${template.name}"`);
+    },
+    [createNote, showToast, updateNote],
+  );
+
+  const handleApplyStyleToFolder = useCallback(
+    (folderId: string, styleConfig: import('./types').NoteStyleConfig) => {
+      const clean = stripUndefinedDeep(cloneStyleConfig(styleConfig));
+      for (const n of notes) {
+        if (n.folderId === folderId) {
+          updateNote(n.id, (prev) => ({ ...prev, styleConfig: cloneStyleConfig(clean) }), {
+            immediate: true,
+          });
+        }
+      }
+    },
+    [notes, updateNote],
   );
 
   const handleBack = useCallback(() => {
@@ -184,6 +227,9 @@ export default function App() {
           onBack={handleBack}
           onOpenStylusSettings={(tab = 'settings') => setStylusModal({ open: true, tab })}
           onOpenAdvancedSettings={() => setAdvancedOpen(true)}
+          onUpdateNoteStyleConfig={updateNoteStyleConfig}
+          onApplyStyleToFolder={handleApplyStyleToFolder}
+          onSaveStyleTemplate={saveStyleTemplate}
           onToast={showToast}
         />
       ) : (
@@ -194,6 +240,8 @@ export default function App() {
           darkMode={darkMode}
           stylusFingerDrawing={stylusSettings.fingerDrawing}
           lockPolicy={lockPolicy}
+          savedStyleTemplates={savedStyleTemplates}
+          onCreateNoteFromTemplate={handleCreateNoteFromTemplate}
           onUpdateLockPolicy={updateLockPolicy}
           onOpenNote={handleOpenNote}
           onCreateNote={handleCreateNote}

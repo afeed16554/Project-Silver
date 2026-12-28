@@ -40,6 +40,14 @@ import { getPageLayoutMetrics, mapClientPointToLogicalCanvas } from '../utils/pa
 import { findEnclosingTableCell, type ActiveTableContext } from '../utils/tableDom';
 import { sanitizeHrefUrl } from '../utils/noteSecurity';
 import { MAX_UNDO_HISTORY, pushHistorySnapshot } from '../utils/history';
+import { getResolvedStyleConfig, styleConfigToCssVars } from '../utils/stylePresets';
+import {
+  detectSlashMenuAtCaret,
+  tryApplyInlineMarkdownShortcut,
+  tryApplyMarkdownDivider,
+  tryApplyMarkdownSpaceShortcut,
+} from '../utils/markdownShortcuts';
+import { BlockRenderer } from './blocks/BlockRenderer';
 import type {
   AppAdvancedSettings,
   AttachmentRef,
@@ -140,6 +148,10 @@ interface PageSheetProps {
   onQuickSelectTool?: (tool: DrawingTool) => void;
   onQuickSelectColor?: (hex: string) => void;
   onConvertStrokesToText?: (pageIndex: number, text: string) => void;
+  allNoteBlocks?: import('../types').StructuredBlock[];
+  onSaveBlockTemplate?: (block: import('../types').StructuredBlock) => void;
+  onSlashTrigger?: () => void;
+  isPageless?: boolean;
 }
 
 function cloneStrokes(strokes: Stroke[]): Stroke[] {
@@ -944,6 +956,10 @@ function PageSheetInner({
   onQuickSelectTool,
   onQuickSelectColor,
   onConvertStrokesToText,
+  allNoteBlocks,
+  onSaveBlockTemplate,
+  onSlashTrigger,
+  isPageless = false,
 }: PageSheetProps) {
   const sheetRef = useRef<HTMLElement | null>(null);
   const committedCanvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -2248,6 +2264,15 @@ function PageSheetInner({
   );
   const coverPal = COVER_PALETTES[note.cover.palette] ?? COVER_PALETTES.cobalt;
 
+  const resolvedStyleConfig = useMemo(
+    () => (note.styleConfig ? getResolvedStyleConfig(note) : null),
+    [note.styleConfig, note.pageBackground, note.adjustDarkMode],
+  );
+  const styleCssVars = useMemo(
+    () => (resolvedStyleConfig ? styleConfigToCssVars(resolvedStyleConfig) : undefined),
+    [resolvedStyleConfig],
+  );
+
   // Canvas Lock only locks zoom & scroll — stylus drawing ALWAYS stays active in stylus mode!
   const stylusInteractive = mode === 'stylus';
 
@@ -2257,6 +2282,7 @@ function PageSheetInner({
       data-page-index={pageIndex}
       data-page-size={layoutMetrics.pageSize}
       data-page-orientation={layoutMetrics.orientation}
+      data-page-mode={isPageless ? 'pageless' : 'paged'}
       aria-label={`Page ${pageIndex + 1} of ${totalPages}`}
       onPointerDown={() => onActivatePage(pageIndex)}
       onClick={(e) => {
@@ -2282,16 +2308,25 @@ function PageSheetInner({
           seekAndPlayAudio(syncedHit.audioRecordingId, syncedHit.audioTimeMs);
         }
       }}
-      className={`w-full relative rounded-xl ${bgMeta.bgClass} ${bgMeta.textClass} border overflow-visible ${
-        layoutMetrics.cssAspectRatio ? 'min-h-[320px]' : 'min-h-[680px] sm:min-h-[760px]'
+      className={`w-full relative ${isPageless ? 'rounded-2xl' : 'rounded-xl'} ${
+        resolvedStyleConfig ? 'note-themed-page' : `${bgMeta.bgClass} ${bgMeta.textClass}`
+      } border overflow-visible ${
+        isPageless
+          ? 'min-h-[420px]'
+          : layoutMetrics.cssAspectRatio
+            ? 'min-h-[320px]'
+            : 'min-h-[680px] sm:min-h-[760px]'
       } shadow-md transition-[border-color] duration-150 ${
         isActive ? 'border-dark-outline-variant/80' : 'border-dark-outline-variant/45'
-      } ${note.scrollDirection === 'horizontal' ? 'shrink-0 snap-center' : ''} ${
-        note.adjustDarkMode && bgMeta.isLight ? 'invert-[0.88] hue-rotate-180' : ''
+      } ${note.scrollDirection === 'horizontal' && !isPageless ? 'shrink-0 snap-center' : ''} ${
+        !resolvedStyleConfig && note.adjustDarkMode && bgMeta.isLight ? 'invert-[0.88] hue-rotate-180' : ''
       }`}
       style={{
         ...templateStyle,
-        ...(layoutMetrics.cssAspectRatio ? { minHeight: 'min(100%, 520px)', aspectRatio: layoutMetrics.cssAspectRatio } : {}),
+        ...(!isPageless && layoutMetrics.cssAspectRatio
+          ? { minHeight: 'min(100%, 520px)', aspectRatio: layoutMetrics.cssAspectRatio }
+          : {}),
+        ...(styleCssVars as React.CSSProperties | undefined),
       }}
     >
       {/* Clipped Backdrop Container so PDF & Template stay rounded without clipping tall text/equations */}
@@ -2343,10 +2378,48 @@ function PageSheetInner({
         ref={typingRef}
         contentEditable={mode === 'typing'}
         suppressContentEditableWarning
+        data-style-active={resolvedStyleConfig ? 'true' : undefined}
+        data-heading-numbering={resolvedStyleConfig?.headingNumbering ? 'true' : undefined}
         onFocus={() => onActivatePage(pageIndex)}
         onInput={() => saveTypingHtml(false)}
         onBlur={() => saveTypingHtml(true)}
         onCompositionEnd={() => saveTypingHtml(true)}
+        onKeyDown={(e) => {
+          if (mode !== 'typing' || e.nativeEvent.isComposing) return;
+          const sheet = typingRef.current;
+          if (!sheet) return;
+          if (e.key === ' ') {
+            const prevHtml = sheet.innerHTML;
+            const action = tryApplyMarkdownSpaceShortcut(sheet);
+            if (action) {
+              e.preventDefault();
+              onTypingSnapshot?.(page.id, prevHtml);
+              saveTypingHtml(true);
+            }
+          } else if (e.key === 'Enter' && !e.shiftKey) {
+            const prevHtml = sheet.innerHTML;
+            if (tryApplyMarkdownDivider(sheet)) {
+              e.preventDefault();
+              onTypingSnapshot?.(page.id, prevHtml);
+              saveTypingHtml(true);
+            }
+          }
+        }}
+        onKeyUp={(e) => {
+          if (mode !== 'typing' || e.nativeEvent.isComposing) return;
+          const sheet = typingRef.current;
+          if (!sheet) return;
+          if (e.key === '*' || e.key === '~' || e.key === '`') {
+            const prevHtml = sheet.innerHTML;
+            const tag = tryApplyInlineMarkdownShortcut(sheet);
+            if (tag) {
+              onTypingSnapshot?.(page.id, prevHtml);
+              saveTypingHtml(true);
+            }
+          } else if (e.key === '/' && onSlashTrigger && detectSlashMenuAtCaret(sheet)) {
+            onSlashTrigger();
+          }
+        }}
         onPaste={(e) => {
           if (!appSettings?.matchStyleWhenPasting) return;
           const plain = e.clipboardData?.getData('text/plain');
@@ -2395,17 +2468,50 @@ function PageSheetInner({
           if (onSelectAttachment) onSelectAttachment(null);
           setSelectedEqId(null);
         }}
-        style={{
-          fontFamily,
-          fontSize: `${fontSize}px`,
-          lineHeight,
-        }}
-        className={`editor-sheet relative z-0 px-gutter-md sm:px-gutter-xl py-gutter-md pb-16 max-w-full flex flex-col gap-gutter-md min-h-[520px] [&_h1]:font-headline [&_h1]:text-headline-lg [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:font-headline [&_h2]:text-headline-md [&_h2]:font-semibold [&_h2]:mt-3 [&_h2]:mb-1 [&_h3]:font-headline [&_h3]:text-title-md [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li[data-checked]]:list-none [&_li[data-checked]]:-ml-5 [&_li[data-checked]]:cursor-pointer [&_li[data-checked=true]]:before:content-['☑_'] [&_li[data-checked=false]]:before:content-['☐_'] [&_table]:w-full [&_table]:border-collapse [&_table]:overflow-x-auto [&_th]:border [&_th]:border-dark-outline-variant/60 [&_th]:bg-white/5 [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_td]:border [&_td]:border-dark-outline-variant/60 [&_td]:px-3 [&_td]:py-1.5 ${
+        style={
+          resolvedStyleConfig
+            ? undefined
+            : {
+                fontFamily,
+                fontSize: `${fontSize}px`,
+                lineHeight,
+              }
+        }
+        className={`editor-sheet relative z-0 px-gutter-md sm:px-gutter-xl py-gutter-md ${
+          (page.blocks?.length ?? 0) > 0 ? 'pb-6 min-h-[180px]' : 'pb-16 min-h-[520px]'
+        } max-w-full flex flex-col gap-gutter-md [&_h1]:font-headline [&_h1]:text-headline-lg [&_h1]:font-bold [&_h1]:mb-2 [&_h2]:font-headline [&_h2]:text-headline-md [&_h2]:font-semibold [&_h2]:mt-3 [&_h2]:mb-1 [&_h3]:font-headline [&_h3]:text-title-md [&_h3]:font-semibold [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5 [&_li[data-checked]]:list-none [&_li[data-checked]]:-ml-5 [&_li[data-checked]]:cursor-pointer [&_li[data-checked=true]]:before:content-['☑_'] [&_li[data-checked=false]]:before:content-['☐_'] [&_table]:w-full [&_table]:border-collapse [&_table]:overflow-x-auto [&_th]:border [&_th]:border-dark-outline-variant/60 [&_th]:bg-white/5 [&_th]:px-3 [&_th]:py-1.5 [&_th]:text-left [&_td]:border [&_td]:border-dark-outline-variant/60 [&_td]:px-3 [&_td]:py-1.5 ${
           (appSettings?.showLinksInNotes ?? true)
             ? '[&_a]:text-ink-blue [&_a]:underline [&_a]:cursor-pointer'
             : '[&_a]:no-underline [&_a]:text-inherit [&_a]:cursor-text'
         }`}
       />
+
+      {/* Structured Content Blocks (in reading flow beneath rich text so mobile never clips or overlaps) */}
+      {(page.blocks?.length ?? 0) > 0 && (
+        <div
+          style={styleCssVars as React.CSSProperties | undefined}
+          className="relative z-[1]"
+        >
+          <BlockRenderer
+            blocks={page.blocks!}
+            allNoteBlocks={allNoteBlocks ?? page.blocks}
+            readOnly={mode === 'reading'}
+            onUpdateBlocks={(nextBlocks) =>
+              onUpdateNote(
+                note.id,
+                (prev) => ({
+                  ...prev,
+                  pages: prev.pages.map((p, i) =>
+                    i === pageIndex ? { ...p, blocks: nextBlocks } : p,
+                  ),
+                }),
+                { immediate: false },
+              )
+            }
+            onSaveBlockTemplate={onSaveBlockTemplate}
+          />
+        </div>
+      )}
 
       {/* Borderless Floating Attachment Layers (drag, resize, crop, z-order, cut/copy/delete) */}
       {page.attachments.map((att, attIdx) => (

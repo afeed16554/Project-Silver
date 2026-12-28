@@ -246,7 +246,7 @@ export const DEFAULT_NOTE_STYLE_CONFIG: NoteStyleConfig = NOTE_STYLE_PRESETS.fin
 )!.config;
 
 export function cloneStyleConfig(config: NoteStyleConfig): NoteStyleConfig {
-  return {
+  const cloned: NoteStyleConfig = {
     themePresetId: config.themePresetId,
     pageMode: config.pageMode,
     headingNumbering: Boolean(config.headingNumbering),
@@ -260,6 +260,10 @@ export function cloneStyleConfig(config: NoteStyleConfig): NoteStyleConfig {
     palette: { ...config.palette },
     tableDefaults: { ...config.tableDefaults },
   };
+  if (config.pagelessWidth) {
+    cloned.pagelessWidth = config.pagelessWidth;
+  }
+  return cloned;
 }
 
 export function getStylePresetById(id?: ThemePresetId | null): StyleThemePresetDefinition | null {
@@ -275,7 +279,8 @@ export function mergeStyleConfig(
   const typo = patch.typography;
   const pal = patch.palette;
   const tbl = patch.tableDefaults;
-  return {
+  const nextPagelessWidth = patch.pagelessWidth ?? base.pagelessWidth;
+  const merged: NoteStyleConfig = {
     themePresetId: patch.themePresetId ?? base.themePresetId,
     pageMode: patch.pageMode === 'pageless' ? 'pageless' : patch.pageMode === 'paged' ? 'paged' : base.pageMode,
     headingNumbering:
@@ -292,6 +297,10 @@ export function mergeStyleConfig(
     palette: { ...base.palette, ...(pal ?? {}) },
     tableDefaults: { ...base.tableDefaults, ...(tbl ?? {}) },
   };
+  if (nextPagelessWidth) {
+    merged.pagelessWidth = nextPagelessWidth;
+  }
+  return merged;
 }
 
 function legacyBackgroundToPresetId(

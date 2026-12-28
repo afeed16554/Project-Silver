@@ -214,6 +214,11 @@ export async function saveFolderToDB(folder: FolderItem): Promise<void> {
   await db.put('folders', stripUndefinedDeep(folder));
 }
 
+export async function getMetaFromDB<T = unknown>(key: string): Promise<T | undefined> {
+  const db = await getDB();
+  return (await db.get('meta', key)) as T | undefined;
+}
+
 export async function saveMetaToDB(key: string, value: unknown): Promise<void> {
   const db = await getDB();
   await db.put('meta', stripUndefinedDeep(value), key);

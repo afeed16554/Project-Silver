@@ -44,10 +44,11 @@ import {
 } from '../engine/export/exportManager';
 import { importPdfFileAsPages } from '../engine/import/pdfImporter';
 import { useOneHandMode } from '../hooks/useOneHandMode';
-import type { FolderItem, LibraryCategory, NoteItem, ViewMode } from '../types';
+import type { FolderItem, LibraryCategory, NoteItem, NoteTemplatePreset, ViewMode } from '../types';
 import { isVoiceNote } from '../utils/history';
 import { pruneMissingSelectedIds, toggleSelectedNoteId } from '../utils/pageGeometry';
 import { DEFAULT_NOTE_LOCK_POLICY, type NoteLockPolicy } from '../utils/noteSecurity';
+import { NOTE_STYLE_PRESETS, createStyleTemplatePreset } from '../utils/stylePresets';
 import { AmbientBackdrop } from './AmbientBackdrop';
 import { DismissBackdrop } from './DismissBackdrop';
 import { LockSecurityModal, UnlockNoteModal } from './NoteLockModal';
@@ -62,6 +63,8 @@ interface LibraryWorkspaceProps {
   darkMode: boolean;
   stylusFingerDrawing: boolean;
   lockPolicy?: NoteLockPolicy;
+  savedStyleTemplates?: NoteTemplatePreset[];
+  onCreateNoteFromTemplate?: (template: NoteTemplatePreset) => void;
   onUpdateLockPolicy?: (policy: NoteLockPolicy) => void;
   onOpenNote: (noteId: string) => void;
   onCreateNote: (type: 'document' | 'notes', mode: 'stylus' | 'typing', folderId?: string) => void;
@@ -96,6 +99,8 @@ export function LibraryWorkspace({
   darkMode,
   stylusFingerDrawing,
   lockPolicy = DEFAULT_NOTE_LOCK_POLICY,
+  savedStyleTemplates = [],
+  onCreateNoteFromTemplate,
   onUpdateLockPolicy,
   onOpenNote,
   onCreateNote,
@@ -1202,6 +1207,49 @@ export function LibraryWorkspace({
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>
               )}
+            </div>
+          </div>
+        )}
+
+        {/* Compact horizontal "New from Template" strip */}
+        {onCreateNoteFromTemplate && activeCategory !== 'folders' && !activeFolder && !searchQuery && (
+          <div className="flex flex-col gap-1.5">
+            <span className="text-[11px] font-semibold uppercase tracking-wider text-dark-on-surface-variant/75 px-0.5">
+              New from Template
+            </span>
+            <div className="flex items-center gap-2 overflow-x-auto no-scrollbar pb-1">
+              {[
+                ...savedStyleTemplates,
+                ...NOTE_STYLE_PRESETS.slice(0, 4).map((p) =>
+                  createStyleTemplatePreset({
+                    id: `builtin-${p.id}`,
+                    name: p.name,
+                    category: 'general',
+                    styleConfig: p.config,
+                  }),
+                ),
+              ].map((tpl) => (
+                <button
+                  key={tpl.id}
+                  type="button"
+                  onClick={() => onCreateNoteFromTemplate(tpl)}
+                  className="shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-2xl bg-dark-surface-container/75 hover:bg-dark-surface-container-high border border-white/10 smooth-press"
+                >
+                  <span
+                    className="w-5 h-5 rounded-md border flex items-center justify-center text-[9px] font-bold shrink-0"
+                    style={{
+                      backgroundColor: tpl.styleConfig.palette.pageBg,
+                      color: tpl.styleConfig.palette.headingColor,
+                      borderColor: tpl.styleConfig.palette.borderSubtle,
+                    }}
+                  >
+                    Aa
+                  </span>
+                  <span className="text-xs font-medium text-dark-on-surface whitespace-nowrap">
+                    {tpl.name}
+                  </span>
+                </button>
+              ))}
             </div>
           </div>
         )}

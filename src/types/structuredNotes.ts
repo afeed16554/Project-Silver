@@ -9,6 +9,8 @@ export type ThemePresetId =
 
 export type NotePageMode = 'paged' | 'pageless';
 
+export type PagelessWidthId = 'narrow' | 'standard' | 'wide' | 'full';
+
 export interface TypographyToken {
   /** Font size in pixels (e.g. 28 for H1, 15 for body). */
   fontSizePx: number;
@@ -51,6 +53,7 @@ export interface NoteTableDefaults {
 export interface NoteStyleConfig {
   typography: NoteTypographyConfig;
   pageMode: NotePageMode;
+  pagelessWidth?: PagelessWidthId;
   themePresetId: ThemePresetId;
   palette: NoteColorPalette;
   headingNumbering: boolean;
@@ -66,6 +69,7 @@ export interface NoteStyleConfigPatch {
     mono: Partial<TypographyToken>;
   }>;
   pageMode?: NotePageMode;
+  pagelessWidth?: PagelessWidthId;
   themePresetId?: ThemePresetId;
   palette?: Partial<NoteColorPalette>;
   headingNumbering?: boolean;
@@ -88,6 +92,16 @@ export interface NumberFormatConfig {
   suffix?: string;
   suppressZero?: boolean;
   thousandsSeparator?: boolean;
+}
+
+export interface ColumnHeatmapConfig {
+  enabled: boolean;
+  mode: '2-stop' | '3-stop';
+  lowColor?: string;
+  midColor?: string;
+  highColor?: string;
+  min?: number;
+  max?: number;
 }
 
 export type ConditionalOperator =
@@ -122,6 +136,9 @@ export interface SmartTableColumn {
   options?: string[];
   numberFormat?: NumberFormatConfig;
   footerAggregation?: FooterAggregation;
+  heatmap?: ColumnHeatmapConfig;
+  progressBar?: boolean;
+  maxValue?: number;
   hidden?: boolean;
 }
 
@@ -153,7 +170,15 @@ export interface SmartTableData {
    Structured Content Blocks
    =========================== */
 
-export type CalloutTone = 'info' | 'tip' | 'warning' | 'danger' | 'quote' | 'summary';
+export type CalloutTone =
+  | 'info'
+  | 'tip'
+  | 'warning'
+  | 'danger'
+  | 'quote'
+  | 'summary'
+  | 'key_formula'
+  | 'decision';
 
 export interface CalloutBlock {
   id: string;
@@ -172,6 +197,7 @@ export interface DecisionLogEntry {
   status: 'proposed' | 'approved' | 'rejected' | 'revisit';
   rationale?: string;
   date?: string;
+  followUps?: Array<{ id: string; text: string; done: boolean }>;
 }
 
 export interface DecisionLogBlock {
@@ -193,6 +219,7 @@ export interface ChecklistBlock {
   id: string;
   type: 'checklist';
   title?: string;
+  hideCompleted?: boolean;
   items: ChecklistBlockItem[];
 }
 
@@ -202,13 +229,31 @@ export interface SmartTableBlock {
   data: SmartTableData;
 }
 
+export interface KpiLiveBinding {
+  tableBlockId: string;
+  columnId: string;
+  aggregation: FooterAggregation;
+}
+
+export interface KpiAlertThreshold {
+  operator: 'lt' | 'lte' | 'gt' | 'gte';
+  value: number;
+  tone: 'warning' | 'danger' | 'success';
+}
+
 export interface KpiStripItem {
   id: string;
   label: string;
   value: string;
+  prefix?: string;
+  suffix?: string;
   delta?: string;
   trend?: 'up' | 'down' | 'flat';
   tone?: 'neutral' | 'info' | 'success' | 'warning' | 'danger';
+  current?: number;
+  target?: number;
+  binding?: KpiLiveBinding;
+  alertThreshold?: KpiAlertThreshold;
 }
 
 export interface KpiStripBlock {
@@ -220,7 +265,7 @@ export interface KpiStripBlock {
 export interface DividerBlock {
   id: string;
   type: 'divider';
-  style: 'solid' | 'dashed' | 'dotted' | 'accent';
+  style: 'solid' | 'dashed' | 'dotted' | 'accent' | 'gradient';
   label?: string;
 }
 
@@ -239,7 +284,7 @@ export interface BadgeRowBlock {
 export interface DiagramEmbedBlock {
   id: string;
   type: 'diagram_embed';
-  kind: 'flow' | 'timeline' | 'mindmap' | 'progress';
+  kind: 'flow' | 'timeline' | 'mindmap' | 'progress' | 'comparison';
   title?: string;
   /** Lightweight serializable node/label specs (kept independent of raw SVG markup). */
   nodes: Array<{
@@ -248,7 +293,12 @@ export interface DiagramEmbedBlock {
     detail?: string;
     value?: number;
     parentId?: string;
+    side?: 'left' | 'right';
   }>;
+  /** Optional raw SVG markup sanitized before rendering. */
+  rawSvg?: string;
+  /** Optional Mermaid source kept as labeled preview text without bundling mermaid.js. */
+  mermaidSource?: string;
 }
 
 export type StructuredBlock =
@@ -277,4 +327,12 @@ export interface NoteTemplatePreset {
   isBuiltIn?: boolean;
   createdAt: number;
   updatedAt: number;
+}
+
+export interface SavedBlockTemplate {
+  id: string;
+  name: string;
+  description?: string;
+  block: StructuredBlock;
+  createdAt: number;
 }
